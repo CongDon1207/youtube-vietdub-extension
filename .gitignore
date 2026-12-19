@@ -1,0 +1,17 @@
+# Local AI runtimes and downloaded models
+.vietdub/
+.ollama/
+/models/
+local-ai/models/
+local-ai/ollama/
+*.onnx
+*.onnx.json
+*.gguf
+*.safetensors
+model.bin
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]

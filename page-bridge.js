@@ -70,7 +70,7 @@
   if (typeof origFetch === 'function') {
     window.fetch = function (...args) {
       const req = args[0];
-      const urlStr = typeof req === 'string' ? req : req && req.url ? req.url : '';
+      const urlStr = typeof req === 'string' ? req : req?.url || req?.href || '';
       const promise = origFetch.apply(this, args);
 
       if (urlStr && urlStr.includes('/api/timedtext')) {
@@ -92,7 +92,7 @@
   const origSend = XMLHttpRequest.prototype.send;
 
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-    this.__vietdubUrl = typeof url === 'string' ? url : '';
+    this.__vietdubUrl = typeof url === 'string' ? url : url?.href || String(url || '');
     return origOpen.call(this, method, url, ...rest);
   };
 
@@ -100,17 +100,43 @@
     if (this.__vietdubUrl && this.__vietdubUrl.includes('/api/timedtext')) {
       this.addEventListener('load', () => {
         try {
-          if (this.status === 200 && typeof this.responseText === 'string') {
-            recordTimedText(this.__vietdubUrl, this.responseText);
+          if (this.status !== 200) return;
+          let body = '';
+          if (!this.responseType || this.responseType === 'text') {
+            body = typeof this.responseText === 'string' ? this.responseText : '';
+          } else if (this.responseType === 'json') {
+            body = this.response ? JSON.stringify(this.response) : '';
+          } else if (this.responseType === 'arraybuffer' && this.response) {
+            body = new TextDecoder().decode(this.response);
           }
+          if (body) recordTimedText(this.__vietdubUrl, body);
         } catch (_e) {}
       });
     }
     return origSend.apply(this, args);
   };
 
+  function isVisible(el) {
+    return Boolean(el && (typeof el.getClientRects !== 'function' || el.getClientRects().length > 0));
+  }
+
   function getPlayer() {
-    return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+    const moviePlayer = document.getElementById('movie_player');
+    const allPlayers = typeof document.querySelectorAll === 'function'
+      ? Array.from(document.querySelectorAll('.html5-video-player'))
+      : [];
+    const fallbackPlayer = allPlayers[0] || document.querySelector('.html5-video-player');
+    if (window.location?.pathname?.startsWith('/shorts/')) {
+      const shortsPlayer = document.getElementById('shorts-player');
+      if (isVisible(shortsPlayer)) return shortsPlayer;
+      const visiblePlayer = allPlayers.find(isVisible);
+      if (visiblePlayer) return visiblePlayer;
+      return shortsPlayer || moviePlayer || fallbackPlayer;
+    }
+    if (isVisible(moviePlayer)) return moviePlayer;
+    const visiblePlayer = allPlayers.find(isVisible);
+    if (visiblePlayer) return visiblePlayer;
+    return moviePlayer || fallbackPlayer;
   }
 
   function extractCaptionTracks(videoId) {
@@ -196,11 +222,16 @@
 
     return new Promise((resolve) => {
       let done = false;
+      let clickedCc = false;
+      let ccBtn = null;
       const finish = (val) => {
         if (done) return;
         done = true;
         window.removeEventListener('vietdub:timedtext-captured', onCaptured);
         clearTimeout(timer);
+        if (clickedCc && ccBtn && ccBtn.getAttribute?.('aria-pressed') === 'true') {
+          try { ccBtn.click(); } catch (_e) {}
+        }
         resolve(val);
       };
 
@@ -231,8 +262,9 @@
           }
         }
         // If captions button is currently off, toggling via player API ensures fetch runs
-        const ccBtn = document.querySelector('.ytp-subtitles-button');
-        if (ccBtn && ccBtn.getAttribute('aria-pressed') === 'false') {
+        ccBtn = player.querySelector?.('.ytp-subtitles-button') || document.querySelector('.ytp-subtitles-button');
+        if (ccBtn && ccBtn.getAttribute?.('aria-pressed') === 'false') {
+          clickedCc = true;
           ccBtn.click();
         }
       } catch (_e) {}

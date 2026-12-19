@@ -1,22 +1,35 @@
-# YouTube VietDub — Thuyết Minh Tiếng Việt
+# YouTube VietDub
 
-Extension cho Google Chrome (Manifest V3) giúp **tự động dịch phụ đề tiếng Anh sang tiếng Việt** và **đọc thuyết minh đồng bộ theo video YouTube**, hoàn toàn miễn phí, không cần API key.
+VietDub translates YouTube videos into Vietnamese and reads the translation aloud. Start with Google Translate and Google TTS without an API key.
 
-## Tính năng chính
-- **Giọng đọc tiếng Việt miễn phí dùng ngay:** Mặc định dùng **Google TTS** (hoạt động ổn định trên mọi máy Chrome Windows), kèm tùy chọn chuyển sang **giọng hệ thống / Edge Neural** (Web Speech API) nếu trình duyệt có cài sẵn.
-- **Gộp câu thông minh & đồng bộ tốc độ:** Tự động ghép các đoạn phụ đề ngắn rời rạc thành câu hoàn chỉnh trước khi dịch và đọc; tự động tăng/giảm tốc độ đọc (`preservesPitch = true`) để không bị trễ nhịp so với video.
-- **Tự động giảm tiếng gốc (Auto-Ducking):** Hạ âm lượng video gốc khi giọng thuyết minh đang nói và khôi phục lại khi có khoảng lặng.
-- **Phụ đề song ngữ Anh – Việt:** Hiển thị lớp phụ đề song ngữ (hoặc chỉ tiếng Việt / ẩn phụ đề) với cỡ chữ tùy chỉnh.
-- **Điều khiển nhanh:** Nút micro **VN** ngay trên thanh công cụ trình phát YouTube hoặc phím tắt **`Alt + V`**.
+## Install in Chrome
 
-## Hướng dẫn cài đặt vào Google Chrome
-1. Mở Google Chrome và truy cập địa chỉ: `chrome://extensions/`
-2. Bật công tắc **Developer mode (Chế độ dành cho nhà phát triển)** ở góc trên bên phải.
-3. Nhấn nút **Load unpacked (Tải tiện ích đã giải nén)** ở góc trên bên trái.
-4. Chọn thư mục `youtube-vietdub-extension`.
-5. Mở một video tiếng Anh bất kỳ trên YouTube (nhớ tải lại trang nếu tab YouTube đã mở trước khi cài).
-6. Nhấn vào nút biểu tượng **Micro + VN** trên thanh điều khiển video (hoặc nhấn **`Alt + V`**) để bắt đầu nghe thuyết minh.
+1. Download the ZIP from GitHub and extract it to a writable folder.
+2. Open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked** and select the folder containing `manifest.json`.
+3. Open a video with English captions and press **Alt + V**. Press it again to stop. After an update, reload the extension and refresh YouTube.
 
-## Lưu ý
-- Video cần có phụ đề (phụ đề do tác giả tạo hoặc phụ đề tiếng Anh tự động của YouTube).
-- Nếu bạn bật extension trên một tab YouTube đã mở sẵn từ trước khi cài, hãy nhấn `F5` tải lại trang một lần để extension gắn vào trình phát.
+Use the first tab to choose a translator, the second to adjust voice and speed, and the third to change subtitle language and size (14–48 px). The last Google or local translator you start becomes the default for **Alt + V**.
+
+## Example 1 — Gemini API
+
+1. Create a key in [Google AI Studio](https://aistudio.google.com/api-keys). In the translation tab, choose cloud AI and select **Gemini**.
+2. Grant access, paste the key and press Enter if the model list does not appear.
+3. Choose YouTube captions, select `gemini-3.1-flash-lite` if available and press the start button. The header shows the active model.
+4. For videos without captions, choose video audio and an audio-capable Gemini model. This sends five-second audio clips to Google.
+
+Keys last for the current Chrome session. Check [pricing](https://ai.google.dev/gemini-api/docs/pricing) and [limits](https://ai.google.dev/gemini-api/docs/rate-limits) before starting. Cloud translation requires activation per video. OpenRouter, Groq, DeepSeek and Cloudflare Workers AI also support captions.
+
+## Example 2 — Local Qwen3 on Windows x64
+
+1. Run `VietDub-AI.cmd` once to prepare Ollama and Whisper. Keep the window open during setup and manual use.
+2. Choose local AI in the translation tab and allow access to `127.0.0.1`.
+3. Expand model management, select **Qwen3 4B Instruct** (about 2.5 GB) and download it. Skip this step if already installed. Keep the `models/` folder when updating.
+4. Select Qwen3, choose YouTube captions and press the Qwen3 start button. Choose English audio instead to use Whisper for speech recognition.
+
+Translation runs locally. Google TTS still receives the translated text when selected.
+
+### Start from the popup
+
+Run `.\VietDub-AI.cmd /register` once in PowerShell from the extension folder. Repeat after moving it. This registers a [Chrome native host](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) for this extension under your Windows account.
+
+When offline, use the service start button in the local AI panel. Closing the popup or stopping narration leaves the service running. To shut it down, run `.\VietDub-AI.cmd /stop`.

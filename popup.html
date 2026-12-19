@@ -1,129 +1,218 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>YouTube VietDub</title>
-  <link rel="stylesheet" href="popup.css" />
+  <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="app">
-    <header class="header">
-      <div class="brand">
-        <img src="icons/icon48.png" alt="Logo" class="brand-icon" />
-        <div>
-          <h1 class="brand-title">YouTube VietDub</h1>
-          <p class="brand-sub">Thuyết minh Tiếng Việt đồng bộ</p>
-        </div>
-      </div>
-      <span class="shortcut-pill" title="Phím tắt bật/tắt nhanh trên YouTube">Alt+V</span>
-    </header>
-
-    <section class="status-card" id="statusCard">
-      <div class="status-row">
-        <div>
-          <div class="status-label" id="statusTitle">Đang kiểm tra tab YouTube...</div>
-          <div class="status-meta" id="statusMeta">Mở một video YouTube để bắt đầu</div>
-        </div>
-        <button id="toggleBtn" class="btn-primary" disabled>Bật</button>
-      </div>
-      <div class="status-actions" id="statusActions" style="display: none;">
-        <button id="reloadBtn" class="btn-ghost" type="button">↻ Tải lại phụ đề</button>
-      </div>
-    </section>
-
-    <section class="section">
-      <h2 class="section-title">Giọng đọc thuyết minh</h2>
-
-      <label class="field">
-        <span>Nguồn giọng đọc</span>
-        <select id="ttsEngine">
-          <option value="google">Google TTS (Miễn phí — Ổn định trên Chrome)</option>
-          <option value="speech">Giọng hệ thống / Edge (Web Speech API)</option>
-        </select>
-      </label>
-
-      <div id="speechVoiceWrap" class="field" style="display: none;">
-        <span>Giọng tiếng Việt hệ thống</span>
-        <select id="speechVoiceUri"></select>
-        <small id="speechVoiceHint" class="hint"></small>
-      </div>
-
-      <label class="field slider-field">
-        <div class="field-head">
-          <span>Âm lượng giọng đọc</span>
-          <strong id="voiceVolumeVal">100%</strong>
-        </div>
-        <input id="voiceVolume" type="range" min="10" max="100" step="5" value="100" />
-      </label>
-
-      <label class="field slider-field">
-        <div class="field-head">
-          <span>Âm lượng video gốc</span>
-          <strong id="originalVolumeVal">15%</strong>
-        </div>
-        <input id="originalVolume" type="range" min="0" max="100" step="5" value="15" />
-      </label>
-
-      <label class="toggle-field">
-        <div>
-          <span class="toggle-title">Tự động giảm tiếng gốc khi nói</span>
-          <small class="hint">Tăng lại tiếng gốc khi video có khoảng lặng</small>
-        </div>
-        <input id="autoDuck" type="checkbox" checked />
-      </label>
-
-      <div class="two-col">
-        <label class="field slider-field">
-          <div class="field-head">
-            <span>Tốc độ cơ bản</span>
-            <strong id="baseRateVal">1.05x</strong>
-          </div>
-          <input id="baseRate" type="range" min="0.8" max="1.5" step="0.05" value="1.05" />
-        </label>
-
-        <label class="field slider-field">
-          <div class="field-head">
-            <span>Tối đa đuổi kịp</span>
-            <strong id="maxAutoRateVal">1.65x</strong>
-          </div>
-          <input id="maxAutoRate" type="range" min="1.2" max="2.0" step="0.05" value="1.65" />
-        </label>
-      </div>
-    </section>
-
-    <section class="section">
-      <h2 class="section-title">Phụ đề trên video</h2>
-
-      <label class="field">
-        <span>Chế độ hiển thị</span>
-        <select id="subtitleMode">
-          <option value="bilingual">Song ngữ (Tiếng Việt + Tiếng Anh)</option>
-          <option value="vi">Chỉ Tiếng Việt</option>
-          <option value="off">Ẩn phụ đề (chỉ nghe thuyết minh)</option>
-        </select>
-      </label>
-
-      <label class="field slider-field">
-        <div class="field-head">
-          <span>Cỡ chữ phụ đề</span>
-          <strong id="subtitleFontSizeVal">20px</strong>
-        </div>
-        <input id="subtitleFontSize" type="range" min="14" max="32" step="1" value="20" />
-      </label>
-    </section>
-
-    <section class="section compact">
-      <label class="toggle-field">
-        <div>
-          <span class="toggle-title">Tự động bật khi mở video mới</span>
-          <small class="hint">Tự khởi động thuyết minh trên mọi video YouTube</small>
-        </div>
-        <input id="autoEnable" type="checkbox" />
-      </label>
-    </section>
+  <header id="statusCard" data-state="idle">
+    <img src="icons/icon48.png" width="36" height="36" alt="">
+    <div class="identity">
+      <h1>VietDub</h1>
+      <div id="statusTitle" role="status">Đang kiểm tra YouTube…</div>
+    </div>
+    <div id="shortcut" title="Bật hoặc dừng nguồn mặc định trên YouTube"><kbd>Alt</kbd> + <kbd>V</kbd></div>
+    <button id="stopDub" class="stop" hidden>Dừng</button>
+  </header>
+  <div id="statusActions" hidden>
+    <div class="row">
+      <strong id="modeBadge" hidden></strong>
+      <button id="reloadBtn" class="link">Tải lại phụ đề</button>
+    </div>
+    <small id="statusMeta"></small>
   </div>
+  <nav role="tablist" aria-label="Cài đặt VietDub">
+    <button class="tab-btn is-active" role="tab" aria-selected="true" aria-controls="panelBasic" id="tabBasic" data-tab="basic">
+      <svg viewBox="0 0 24 24"><path d="M3 5h12M9 2v3m3 0c-1 6-4 9-9 12M5 9c1 3 3 5 6 7m2 5 4-11 4 11m-7-3h6"/></svg>Dịch
+    </button>
+    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panelAi" id="tabAi" data-tab="ai">
+      <svg viewBox="0 0 24 24"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-16v12M21 9v6"/></svg>Giọng đọc
+    </button>
+    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panelAdvanced" id="tabAdvanced" data-tab="advanced">
+      <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 12h3m4 0h5M6 16h7m3 0h2"/></svg>Phụ đề
+    </button>
+  </nav>
 
+  <main>
+    <section id="panelBasic" role="tabpanel" aria-labelledby="tabBasic">
+      <div>
+        <h2 id="sourceTitle">Nguồn dịch</h2>
+        <div class="sources" id="translationEngine" role="group" aria-labelledby="sourceTitle">
+          <button data-source="google" aria-pressed="true">
+            <svg viewBox="0 0 24 24"><path d="M2 5h13M8 2v3m4 0c-1 6-4 9-10 12M5 9c1 3 3 5 6 7m1 5 5-12 5 12m-8-4h6"/></svg>
+            Google Dịch
+          </button>
+          <button data-source="ollama" aria-pressed="false">
+            <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg>
+            AI trên máy
+          </button>
+          <button data-source="cloud" aria-pressed="false">
+            <svg viewBox="0 0 24 24"><path d="M6 19a5 5 0 0 1-.5-10 7 7 0 0 1 13.6 1A4.5 4.5 0 0 1 18 19Z"/></svg>
+            AI đám mây
+          </button>
+        </div>
+      </div>
+
+      <div id="localOptions" class="stack" hidden>
+        <div class="row">
+          <span id="ollamaBadge" class="service">Ollama</span>
+          <button id="checkLocal" class="link">Kiểm tra kết nối</button>
+        </div>
+        <div id="modelManager" class="stack" hidden>
+          <label>Mô hình dịch trên máy
+            <select id="localModel" disabled></select>
+          </label>
+          <details id="downloads">
+            <summary>Quản lý mô hình <span id="modelCount"></span></summary>
+            <div class="stack">
+              <small id="downloadTitle">Chọn một hoặc nhiều mô hình để tải vào <code id="modelFolder">models/</code></small>
+              <div id="modelList" role="group" aria-labelledby="downloadTitle"></div>
+              <button id="downloadModels" disabled>Tải mô hình đã chọn</button>
+              <small class="notice" id="downloadStatus" role="status"></small>
+              <small>VinAI chạy riêng ngoài VietDub.
+                <a href="https://huggingface.co/vinai/vinai-translate-en2vi-v2/tree/main" target="_blank" rel="noopener noreferrer">Tải tệp ↗</a>
+                <a href="https://github.com/VinAIResearch/VinAI_Translate" target="_blank" rel="noopener noreferrer">Hướng dẫn ↗</a>
+              </small>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div id="cloudOptions" class="stack" hidden>
+        <div class="row">
+          <label for="cloudProvider">Nhà cung cấp</label>
+          <a id="cloudKeyLink" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Lấy khóa API ↗</a>
+        </div>
+        <select id="cloudProvider" disabled>
+          <option value="gemini">Gemini · Google AI Studio</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="groq">Groq</option>
+          <option value="deepseek">DeepSeek</option>
+          <option value="cloudflare">Cloudflare Workers AI</option>
+        </select>
+        <div id="geminiPermBanner" class="stack" hidden>
+          <small>Cho phép kết nối với <code id="cloudHost"></code> trước khi nhập khóa.</small>
+          <button id="grantGeminiPerm">Cho phép kết nối Gemini</button>
+        </div>
+        <label id="cloudflareWrap" hidden>Mã tài khoản Cloudflare
+          <input id="cloudflareAccount" type="text" autocomplete="off" spellcheck="false" maxlength="32" placeholder="Mã gồm 32 ký tự">
+        </label>
+        <div id="apiCredentials" class="key-row">
+          <input id="geminiKey" type="password" aria-label="Khóa API" autocomplete="off" spellcheck="false" placeholder="Dán khóa API">
+          <button id="refreshGemini">Lấy danh sách</button>
+          <button id="forgetGemini" disabled title="Xóa khóa API của nhà cung cấp này">Xóa khóa</button>
+        </div>
+        <small id="geminiStatus" class="notice" role="status"></small>
+      </div>
+
+      <div id="inputOptions" class="stack">
+        <label for="inputMode">Dịch từ</label>
+        <select id="inputMode">
+          <option value="captions">Phụ đề YouTube</option>
+          <option value="audio">Âm thanh tiếng Anh · Whisper</option>
+        </select>
+        <small id="inputHint"></small>
+      </div>
+      <label id="cloudCaptionRow" hidden>Mô hình dịch phụ đề
+        <select id="geminiCaptionModel" disabled></select>
+      </label>
+      <div id="geminiAudioRow" class="stack" hidden>
+        <label>Mô hình dịch âm thanh
+          <select id="geminiAudioModel" disabled></select>
+        </label>
+        <small id="geminiAudioHint" class="notice" hidden></small>
+      </div>
+      <div id="localConnection" class="stack" hidden>
+        <div class="row" id="whisperStatus" hidden>
+          <span class="service" id="whisperBadge">Whisper</span>
+          <button id="checkWhisper" class="link">Kiểm tra kết nối</button>
+        </div>
+        <div id="localPermBanner" class="stack" hidden>
+          <small>Cho phép kết nối với VietDub AI tại <code>127.0.0.1</code>.</small>
+          <button id="grantLocalPerm">Cho phép kết nối với máy này</button>
+        </div>
+        <small id="localStatus" class="notice" role="status"></small>
+        <button id="startLocal" class="primary" hidden>Khởi động VietDub AI</button>
+      </div>
+      <div id="cloudNotice" hidden>Khóa chỉ lưu trong phiên Chrome. API có thể tính phí.</div>
+      <div class="actions">
+        <small class="notice" id="actionMessage" role="status"></small>
+        <button id="toggleBtn" class="primary" disabled>Bật Google Dịch</button>
+      </div>
+      <div class="stack preferences">
+        <label class="row">
+          <span>Tự bật khi mở video mới<small id="defaultSource"></small></span>
+          <input id="autoEnable" type="checkbox" role="switch">
+        </label>
+        <details>
+          <summary>Dữ liệu được gửi đi đâu?</summary>
+          <small id="dataHint"></small>
+        </details>
+      </div>
+    </section>
+
+    <section id="panelAi" role="tabpanel" aria-labelledby="tabAi" hidden>
+      <label>Giọng thuyết minh
+        <select id="ttsEngine">
+          <option value="google">Google TTS</option>
+          <option value="speech">Giọng của trình duyệt</option>
+        </select>
+      </label>
+      <label id="speechVoiceWrap" hidden>Giọng tiếng Việt
+        <select id="speechVoiceUri"></select>
+        <small id="speechVoiceHint"></small>
+      </label>
+      <div class="group">
+        <h2>Âm lượng</h2>
+        <label><span class="row">Thuyết minh <output id="voiceVolumeVal">100%</output></span>
+          <input id="voiceVolume" type="range" min="10" max="100" step="5" value="100">
+        </label>
+        <label><span class="row">Âm thanh gốc <output id="originalVolumeVal">15%</output></span>
+          <input id="originalVolume" type="range" min="0" max="100" step="5" value="15">
+        </label>
+        <label class="row">Chỉ giảm tiếng gốc khi đọc
+          <input id="autoDuck" type="checkbox" role="switch" checked>
+        </label>
+      </div>
+      <div class="group">
+        <h2>Tốc độ đọc</h2>
+        <label><span class="row">Bình thường <output id="baseRateVal">1,05×</output></span>
+          <input id="baseRate" type="range" min="0.8" max="1.5" step="0.05" value="1.05">
+        </label>
+        <label><span class="row">Tối đa khi cần theo kịp video <output id="maxAutoRateVal">1,65×</output></span>
+          <input id="maxAutoRate" type="range" min="1.2" max="2.0" step="0.05" value="1.65">
+        </label>
+      </div>
+    </section>
+
+    <section id="panelAdvanced" role="tabpanel" aria-labelledby="tabAdvanced" hidden>
+      <div>
+        <h2>Hiển thị phụ đề</h2>
+        <div class="segmented" id="subtitleSegmented" role="radiogroup" aria-label="Kiểu phụ đề">
+          <button class="seg-btn is-active" role="radio" aria-checked="true" data-value="bilingual">Song ngữ</button>
+          <button class="seg-btn" role="radio" aria-checked="false" data-value="vi">Tiếng Việt</button>
+          <button class="seg-btn" role="radio" aria-checked="false" data-value="off">Ẩn</button>
+        </div>
+      </div>
+      <div class="stack">
+        <label class="row" for="subtitleFontSize">Cỡ chữ phụ đề
+          <output id="subtitleFontSizeVal" for="subtitleFontSize">20 px</output>
+        </label>
+        <div class="row" id="subtitleFontSizeWrap">
+          <button id="subtitleSmaller" aria-label="Giảm cỡ chữ phụ đề">−</button>
+          <input id="subtitleFontSize" type="range" min="14" max="48" step="1" value="20">
+          <button id="subtitleLarger" aria-label="Tăng cỡ chữ phụ đề">+</button>
+        </div>
+        <div id="subtitlePreview" aria-label="Xem trước phụ đề">
+          Xin chào!
+          <span id="subtitleOriginal">Hello!</span>
+        </div>
+        <small id="subtitleHiddenHint" hidden>Phụ đề đang ẩn. Cỡ chữ sẽ áp dụng khi bạn bật lại phụ đề.</small>
+      </div>
+    </section>
+  </main>
   <script src="popup.js"></script>
 </body>
 </html>

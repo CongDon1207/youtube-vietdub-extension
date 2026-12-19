@@ -1,11 +1,19 @@
 {
   "manifest_version": 3,
   "name": "YouTube VietDub — Thuyết Minh Tiếng Việt",
-  "version": "1.0.0",
-  "description": "Tự động dịch và đọc thuyết minh tiếng Việt đồng bộ theo video YouTube (hỗ trợ Google TTS, giọng hệ thống/Edge và phụ đề song ngữ Anh - Việt).",
+  "version": "2.0.0",
+  "description": "Translate YouTube captions into Vietnamese with synchronized voiceovers, bilingual subtitles, and optional AI translation.",
   "permissions": [
     "storage",
-    "activeTab"
+    "nativeMessaging"
+  ],
+  "optional_host_permissions": [
+    "http://127.0.0.1/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://openrouter.ai/*",
+    "https://api.groq.com/*",
+    "https://api.deepseek.com/*",
+    "https://api.cloudflare.com/*"
   ],
   "host_permissions": [
     "https://www.youtube.com/*",
