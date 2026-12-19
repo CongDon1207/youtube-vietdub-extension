@@ -1,35 +1,35 @@
 # YouTube VietDub
 
-VietDub translates YouTube videos into Vietnamese and reads the translation aloud. Start with Google Translate and Google TTS without an API key.
+VietDub dịch phụ đề YouTube sang tiếng Việt và đọc bản dịch thành tiếng. Có thể bắt đầu bằng Google Dịch và Google TTS mà không cần khóa API.
 
-## Install in Chrome
+## Cài đặt trên Chrome
 
-1. Download the ZIP from GitHub and extract it to a writable folder.
-2. Open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked** and select the folder containing `manifest.json`.
-3. Open a video with English captions and press **Alt + V**. Press it again to stop. After an update, reload the extension and refresh YouTube.
+1. Tải ZIP từ GitHub và giải nén vào thư mục có quyền ghi.
+2. Mở `chrome://extensions/`, bật **Chế độ dành cho nhà phát triển**, chọn **Tải tiện ích đã giải nén** và trỏ đến thư mục có `manifest.json`.
+3. Mở video có phụ đề tiếng Anh, nhấn **Alt + V** để bắt đầu. Nhấn lần nữa để dừng. Sau khi cập nhật, tải lại tiện ích và làm mới YouTube.
 
-Use the first tab to choose a translator, the second to adjust voice and speed, and the third to change subtitle language and size (14–48 px). The last Google or local translator you start becomes the default for **Alt + V**.
+Tab **Dịch** dùng để chọn nguồn dịch, tab **Giọng đọc** để chỉnh giọng và tốc độ, tab **Phụ đề** để chọn ngôn ngữ và cỡ chữ (14–48 px). Nguồn Google hoặc AI trên máy được bật gần nhất sẽ dùng cho phím tắt **Alt + V**.
 
-## Example 1 — Gemini API
+## Ví dụ 1 — Dùng API Gemini
 
-1. Create a key in [Google AI Studio](https://aistudio.google.com/api-keys). In the translation tab, choose cloud AI and select **Gemini**.
-2. Grant access, paste the key and press Enter if the model list does not appear.
-3. Choose YouTube captions, select `gemini-3.1-flash-lite` if available and press the start button. The header shows the active model.
-4. For videos without captions, choose video audio and an audio-capable Gemini model. This sends five-second audio clips to Google.
+1. Tạo khóa tại [Google AI Studio](https://aistudio.google.com/api-keys). Trong tab **Dịch**, chọn **AI đám mây** rồi chọn **Gemini**.
+2. Cấp quyền truy cập, dán khóa API. Nếu danh sách model chưa hiện, nhấn Enter sau khi nhập khóa.
+3. Chọn **Phụ đề YouTube**, chọn `gemini-3.1-flash-lite` nếu có, rồi bật dịch. Tên model đang dùng hiển thị ở phần đầu.
+4. Với video không có phụ đề, chọn **Âm thanh video** và model Gemini hỗ trợ âm thanh. Tiện ích sẽ gửi các đoạn âm thanh dài 5 giây đến Google.
 
-Keys last for the current Chrome session. Check [pricing](https://ai.google.dev/gemini-api/docs/pricing) and [limits](https://ai.google.dev/gemini-api/docs/rate-limits) before starting. Cloud translation requires activation per video. OpenRouter, Groq, DeepSeek and Cloudflare Workers AI also support captions.
+Khóa chỉ được lưu trong phiên Chrome hiện tại. Xem [giá API](https://ai.google.dev/gemini-api/docs/pricing) và [giới hạn sử dụng](https://ai.google.dev/gemini-api/docs/rate-limits) trước khi dùng. Cần bật dịch đám mây cho từng video. OpenRouter, Groq, DeepSeek và Cloudflare Workers AI cũng hỗ trợ dịch phụ đề.
 
-## Example 2 — Local Qwen3 on Windows x64
+## Ví dụ 2 — Dùng Qwen3 trên máy Windows x64
 
-1. Run `VietDub-AI.cmd` once to prepare Ollama and Whisper. Keep the window open during setup and manual use.
-2. Choose local AI in the translation tab and allow access to `127.0.0.1`.
-3. Expand model management, select **Qwen3 4B Instruct** (about 2.5 GB) and download it. Skip this step if already installed. Keep the `models/` folder when updating.
-4. Select Qwen3, choose YouTube captions and press the Qwen3 start button. Choose English audio instead to use Whisper for speech recognition.
+1. Chạy `VietDub-AI.cmd` để chuẩn bị Ollama và Whisper. Giữ cửa sổ dịch vụ mở trong lúc cài đặt hoặc sử dụng thủ công.
+2. Trong tab **Dịch**, chọn **AI trên máy** và cấp quyền kết nối tới `127.0.0.1`.
+3. Mở phần quản lý model, chọn **Qwen3 4B Instruct** (khoảng 2,5 GB) rồi tải xuống. Bỏ qua bước này nếu model đã có. Khi cập nhật tiện ích, giữ lại thư mục `models/`.
+4. Chọn Qwen3, chọn **Phụ đề YouTube** và bật dịch. Chọn âm thanh tiếng Anh để dùng Whisper nhận dạng lời nói.
 
-Translation runs locally. Google TTS still receives the translated text when selected.
+Văn bản được dịch trên máy. Nếu chọn Google TTS, nội dung bản dịch sẽ được gửi đến Google để tạo giọng đọc.
 
-### Start from the popup
+### Khởi động từ popup
 
-Run `.\VietDub-AI.cmd /register` once in PowerShell from the extension folder. Repeat after moving it. This registers a [Chrome native host](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) for this extension under your Windows account.
+Mở PowerShell tại thư mục tiện ích và chạy `.\VietDub-AI.cmd /register` một lần. Chạy lại lệnh này nếu chuyển thư mục. Thao tác đăng ký [Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) cho tiện ích trên tài khoản Windows hiện tại.
 
-When offline, use the service start button in the local AI panel. Closing the popup or stopping narration leaves the service running. To shut it down, run `.\VietDub-AI.cmd /stop`.
+Khi dịch vụ chưa chạy, nhấn nút khởi động trong mục AI trên máy. Đóng popup hoặc dừng đọc không tắt dịch vụ. Để tắt, chạy `.\VietDub-AI.cmd /stop`.
