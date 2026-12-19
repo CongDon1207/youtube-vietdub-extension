@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube VietDub</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="Logo" class="brand-icon" />
+        <div>
+          <h1 class="brand-title">YouTube VietDub</h1>
+          <p class="brand-sub">Thuyết minh Tiếng Việt đồng bộ</p>
+        </div>
+      </div>
+      <span class="shortcut-pill" title="Phím tắt bật/tắt nhanh trên YouTube">Alt+V</span>
+    </header>
+
+    <section class="status-card" id="statusCard">
+      <div class="status-row">
+        <div>
+          <div class="status-label" id="statusTitle">Đang kiểm tra tab YouTube...</div>
+          <div class="status-meta" id="statusMeta">Mở một video YouTube để bắt đầu</div>
+        </div>
+        <button id="toggleBtn" class="btn-primary" disabled>Bật</button>
+      </div>
+      <div class="status-actions" id="statusActions" style="display: none;">
+        <button id="reloadBtn" class="btn-ghost" type="button">↻ Tải lại phụ đề</button>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="section-title">Giọng đọc thuyết minh</h2>
+
+      <label class="field">
+        <span>Nguồn giọng đọc</span>
+        <select id="ttsEngine">
+          <option value="google">Google TTS (Miễn phí — Ổn định trên Chrome)</option>
+          <option value="speech">Giọng hệ thống / Edge (Web Speech API)</option>
+        </select>
+      </label>
+
+      <div id="speechVoiceWrap" class="field" style="display: none;">
+        <span>Giọng tiếng Việt hệ thống</span>
+        <select id="speechVoiceUri"></select>
+        <small id="speechVoiceHint" class="hint"></small>
+      </div>
+
+      <label class="field slider-field">
+        <div class="field-head">
+          <span>Âm lượng giọng đọc</span>
+          <strong id="voiceVolumeVal">100%</strong>
+        </div>
+        <input id="voiceVolume" type="range" min="10" max="100" step="5" value="100" />
+      </label>
+
+      <label class="field slider-field">
+        <div class="field-head">
+          <span>Âm lượng video gốc</span>
+          <strong id="originalVolumeVal">15%</strong>
+        </div>
+        <input id="originalVolume" type="range" min="0" max="100" step="5" value="15" />
+      </label>
+
+      <label class="toggle-field">
+        <div>
+          <span class="toggle-title">Tự động giảm tiếng gốc khi nói</span>
+          <small class="hint">Tăng lại tiếng gốc khi video có khoảng lặng</small>
+        </div>
+        <input id="autoDuck" type="checkbox" checked />
+      </label>
+
+      <div class="two-col">
+        <label class="field slider-field">
+          <div class="field-head">
+            <span>Tốc độ cơ bản</span>
+            <strong id="baseRateVal">1.05x</strong>
+          </div>
+          <input id="baseRate" type="range" min="0.8" max="1.5" step="0.05" value="1.05" />
+        </label>
+
+        <label class="field slider-field">
+          <div class="field-head">
+            <span>Tối đa đuổi kịp</span>
+            <strong id="maxAutoRateVal">1.65x</strong>
+          </div>
+          <input id="maxAutoRate" type="range" min="1.2" max="2.0" step="0.05" value="1.65" />
+        </label>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="section-title">Phụ đề trên video</h2>
+
+      <label class="field">
+        <span>Chế độ hiển thị</span>
+        <select id="subtitleMode">
+          <option value="bilingual">Song ngữ (Tiếng Việt + Tiếng Anh)</option>
+          <option value="vi">Chỉ Tiếng Việt</option>
+          <option value="off">Ẩn phụ đề (chỉ nghe thuyết minh)</option>
+        </select>
+      </label>
+
+      <label class="field slider-field">
+        <div class="field-head">
+          <span>Cỡ chữ phụ đề</span>
+          <strong id="subtitleFontSizeVal">20px</strong>
+        </div>
+        <input id="subtitleFontSize" type="range" min="14" max="32" step="1" value="20" />
+      </label>
+    </section>
+
+    <section class="section compact">
+      <label class="toggle-field">
+        <div>
+          <span class="toggle-title">Tự động bật khi mở video mới</span>
+          <small class="hint">Tự khởi động thuyết minh trên mọi video YouTube</small>
+        </div>
+        <input id="autoEnable" type="checkbox" />
+      </label>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

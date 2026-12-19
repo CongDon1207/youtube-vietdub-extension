@@ -1,0 +1,162 @@
+/* YouTube VietDub — On-Player UI & Bilingual Subtitle Styles */
+
+/* Hide YouTube's native caption container when VietDub bilingual overlay is active */
+.vietdub-hide-native-cc .ytp-caption-window-container {
+  display: none !important;
+}
+
+/* Player control bar button */
+.ytp-vietdub-btn {
+  position: relative;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 48px !important;
+  height: 100% !important;
+  padding: 0 !important;
+  opacity: 0.9;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.ytp-vietdub-btn:hover {
+  opacity: 1;
+}
+
+.ytp-vietdub-btn .vietdub-btn-inner {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: #ffffff;
+  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.ytp-vietdub-btn .vietdub-btn-badge {
+  position: absolute;
+  right: -2px;
+  bottom: 0px;
+  font-family: "Roboto", "Segoe UI", Arial, sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  letter-spacing: 0.2px;
+  pointer-events: none;
+}
+
+.ytp-vietdub-btn.vietdub-active .vietdub-btn-inner {
+  background-color: rgba(255, 36, 56, 0.92);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(255, 36, 56, 0.65);
+}
+
+.ytp-vietdub-btn.vietdub-active .vietdub-btn-badge {
+  background-color: #ffd740;
+  color: #181818;
+}
+
+.ytp-vietdub-btn.vietdub-loading .vietdub-btn-inner {
+  animation: vietdub-pulse 1.1s infinite ease-in-out;
+}
+
+@keyframes vietdub-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 6px rgba(255, 215, 64, 0.45);
+  }
+  50% {
+    transform: scale(1.09);
+    box-shadow: 0 0 14px rgba(255, 215, 64, 0.9);
+  }
+}
+
+/* Bilingual Subtitle Overlay */
+#vietdub-subtitle-overlay {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  max-width: 86%;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease, bottom 0.22s ease;
+  text-align: center;
+  font-family: "Roboto", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+#vietdub-subtitle-overlay.vietdub-visible {
+  opacity: 1;
+}
+
+#vietdub-subtitle-overlay.vietdub-controls-visible {
+  bottom: 72px;
+}
+
+.vietdub-subtitle-box {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(12, 12, 16, 0.8);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.vietdub-subtitle-vi {
+  color: #ffffff;
+  font-weight: 600;
+  line-height: 1.38;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  word-wrap: break-word;
+}
+
+.vietdub-subtitle-en {
+  color: rgba(232, 236, 245, 0.82);
+  font-weight: 400;
+  line-height: 1.35;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  word-wrap: break-word;
+}
+
+/* Status Toast inside player */
+#vietdub-toast {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-10px);
+  z-index: 65;
+  pointer-events: none;
+  opacity: 0;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(18, 18, 24, 0.9);
+  color: #ffffff;
+  font-family: "Roboto", "Segoe UI", sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  white-space: nowrap;
+}
+
+#vietdub-toast.vietdub-toast-show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+#vietdub-toast.vietdub-toast-error {
+  background: rgba(165, 24, 38, 0.92);
+  border-color: rgba(255, 130, 140, 0.45);
+}
