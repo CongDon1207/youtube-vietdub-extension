@@ -742,7 +742,7 @@ function renderStatus(status) {
   whisperReadyInTab = Boolean(running && status.whisper);
   activeCloudMode = running ? status.cloudMode || status.geminiMode || '' : '';
   activeCloudProvider = activeCloudMode ? status.cloudProvider || 'gemini' : '';
-  activeSource = running ? activeCloudMode ? 'cloud' : currentSettings.translationEngine : '';
+  activeSource = running ? activeCloudMode ? 'cloud' : status.translationEngine || currentSettings.translationEngine : '';
   activeModel = status?.cloudModel || status?.geminiModel || '';
   if (initialVideo) {
     initialVideo = false;
@@ -825,7 +825,7 @@ function bindEvents() {
     if (from && !window.confirm(`Dừng ${els.modeBadge.textContent} và tải lại phụ đề bằng ${currentSettings.translationEngine === 'ollama' ? 'Ollama' : 'Google Dịch'}?`)) return;
     chrome.tabs.sendMessage(activeTabId, {
       type: 'RELOAD_SUBS', videoId: activeVideoId, from,
-      engine: currentSettings.translationEngine, confirmed: Boolean(from)
+      engine: from ? currentSettings.translationEngine : activeSource, confirmed: Boolean(from)
     }, queryActiveTabStatus);
   });
 

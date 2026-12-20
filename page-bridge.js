@@ -311,7 +311,9 @@
         try {
           const url = new URL(track.baseUrl, window.location.origin);
           url.searchParams.set('fmt', 'json3');
-          const res = await origFetch(url.toString(), { credentials: 'include' });
+          const res = await origFetch(url.toString(), {
+            credentials: 'include', signal: AbortSignal.timeout(3000)
+          });
           if (res.ok) {
             const text = await res.text();
             if (text && text.trim().length > 20) {

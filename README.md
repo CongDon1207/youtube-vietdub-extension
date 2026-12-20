@@ -6,7 +6,7 @@ VietDub dịch phụ đề YouTube sang tiếng Việt và đọc bản dịch t
 
 1. Tải ZIP từ GitHub và giải nén vào thư mục có quyền ghi.
 2. Mở `chrome://extensions/`, bật **Chế độ dành cho nhà phát triển**, chọn **Tải tiện ích đã giải nén** và trỏ đến thư mục có `manifest.json`.
-3. Mở video có phụ đề tiếng Anh, nhấn **Alt + V** để bắt đầu. Nhấn lần nữa để dừng. Sau khi cập nhật, tải lại tiện ích và làm mới YouTube.
+3. Mở video có phụ đề tiếng Anh, nhấn **nút micro VN** trên thanh điều khiển YouTube để bật thuyết minh bằng **Google Dịch**. Nhấn lần nữa để dừng. Sau khi cập nhật, tải lại tiện ích và làm mới YouTube.
 
 Tab **Dịch** dùng để chọn nguồn dịch, tab **Giọng đọc** để chỉnh giọng và tốc độ, tab **Phụ đề** để chọn ngôn ngữ và cỡ chữ (14–48 px). Nguồn Google hoặc AI trên máy được bật gần nhất sẽ dùng cho phím tắt **Alt + V**.
 
@@ -16,6 +16,8 @@ Tab **Dịch** dùng để chọn nguồn dịch, tab **Giọng đọc** để c
 2. Cấp quyền truy cập, dán khóa API. Nếu danh sách model chưa hiện, nhấn Enter sau khi nhập khóa.
 3. Chọn **Phụ đề YouTube**, chọn `gemini-3.1-flash-lite` nếu có, rồi bật dịch. Tên model đang dùng hiển thị ở phần đầu.
 4. Với video không có phụ đề, chọn **Âm thanh video** và model Gemini hỗ trợ âm thanh. Tiện ích sẽ gửi các đoạn âm thanh dài 5 giây đến Google.
+
+Khi bật lại Gemini với cùng mô hình trên cùng video, VietDub dùng lại các đoạn phụ đề đã dịch trong tab đó. Bản dịch tạm được xóa khi chuyển video, tải lại trang hoặc đóng tab.
 
 Khóa chỉ được lưu trong phiên Chrome hiện tại. Xem [giá API](https://ai.google.dev/gemini-api/docs/pricing) và [giới hạn sử dụng](https://ai.google.dev/gemini-api/docs/rate-limits) trước khi dùng. Cần bật dịch đám mây cho từng video. OpenRouter, Groq, DeepSeek và Cloudflare Workers AI cũng hỗ trợ dịch phụ đề.
 

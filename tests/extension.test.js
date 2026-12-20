@@ -10,7 +10,7 @@ const captionModel = 'gemini-3.1-flash-lite';
 const audioModel = 'gemini-3.8-flash';
 
 function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', secondCue = false,
-  nativeStart, localHealth,
+  nativeStart, localHealth, directCaptionReply,
   translate = () => 'Xin chào', translateReply, delayAudio = false, captions, ttsEngine = 'google',
   cloudReply, cloudPermission = true,
   chunks = ['audio'], chunkLengths, translationEngine = 'google', offline = false,
@@ -39,11 +39,17 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
     };
   };
   const element = () => ({
+    setAttribute(name, value) { this[name] = value; },
     classList: createClassList(),
-    style: {}, appendChild(child) { overlay[child.className] = child; }, contains: () => true,
+    style: {}, appendChild(child) { overlay[child.id || child.className] = child; }, contains: () => true,
     set innerHTML(value) { this.value = value; }
   });
   const player = element();
+  let playerButton;
+  const controls = {
+    querySelector: () => playerButton,
+    insertBefore(button) { playerButton = button; }
+  };
   let notifyClassChange;
   player.getPlayerResponse = () => {
     const videoId = window.location.searchParams.get('v');
@@ -57,10 +63,12 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
     getElementById: () => player,
     querySelector: q => {
       if (q.startsWith('video')) return video;
+      if (q === '.ytp-right-controls') return controls;
+      if (q === '.ytp-vietdub-btn') return playerButton;
       if (q === '.ytp-subtitles-button') return ccButton;
       return null;
     },
-    createElement: element
+    createElement: tag => tag === 'button' ? Object.assign(new EventTarget(), element()) : element()
   });
   const timers = new Map();
   let timerId = 0;
@@ -149,6 +157,7 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
     }
     const params = new URL(url).searchParams;
     if (url.includes('/api/timedtext')) {
+      if (directCaptionReply && params.get('fmt') === 'json3') return directCaptionReply(options);
       if (captions) return Response.json({ events: captions });
       const utf8 = params.get('tlang') || params.get('kind') ||
         ({ fr: 'Bonjour', vi: 'Xin chào', en: 'Hello' })[params.get('lang')];
@@ -281,6 +290,7 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
     advance(ms) { now += ms; },
     status: () => message('GET_STATUS'),
     toggle: () => message('TOGGLE_DUB'),
+    clickPlayer: () => playerButton.dispatchEvent(new Event('click')),
     releaseAudio: () => releaseAudio(),
     pause(paused) {
       video.paused = paused;
@@ -381,6 +391,73 @@ test('Gemini captions use a small context window, map keys to cues and never cap
   await settle();
   assert.equal(app.status().geminiMode, '');
   assert.equal(app.geminiCalls.length, 1);
+});
+
+test('Gemini reuses captions only on the current video and only for the same model and text', async () => {
+  const captions = [{ tStartMs: 0, dDurationMs: 3000, segs: [{ utf8: 'Hello.' }] }];
+  const app = setup({ captions });
+  async function play(video, model, expectedCalls) {
+    app.gemini('captions', video, model);
+    await settle();
+    assert.equal(app.status().translatedCount, 1);
+    assert.equal(app.geminiCalls.length, expectedCalls);
+    app.stopGemini();
+  }
+  await play('A', captionModel, 1);
+  await play('A', captionModel, 1);
+  await play('A', audioModel, 2);
+  await play('A', captionModel, 2);
+  captions[0].segs[0].utf8 = 'Changed.';
+  await play('A', captionModel, 3);
+  app.navigate('B');
+  await play('B', captionModel, 4);
+  app.navigate('A');
+  await play('A', captionModel, 5);
+});
+
+test('A late Gemini response cannot repopulate the cache after navigation', async () => {
+  let finish;
+  const app = setup({ geminiReply: () => new Promise(resolve => { finish = resolve; }) });
+  app.gemini('captions');
+  await settle();
+  app.navigate('B');
+  finish(Response.json({ candidates: [{ content: { parts: [{ text: '{"line0":"Old"}' }] } }] }));
+  await settle();
+  app.gemini('captions', 'B');
+  await settle();
+  assert.equal(app.geminiCalls.length, 2);
+  finish(Response.json({ candidates: [{ content: { parts: [{ text: '{"line0":"New"}' }] } }] }));
+  await settle();
+  assert.deepEqual(app.tts, ['New']);
+});
+
+test('Gemini keeps completed batches after an error and resumes with missing lines only', async () => {
+  const captions = Array.from({ length: 16 }, (_, i) => ({
+    tStartMs: i * 3000, dDurationMs: 2800, segs: [{ utf8: 'Line ' + i + '.' }]
+  }));
+  let calls = 0;
+  const app = setup({ captions, geminiReply(body) {
+    if (++calls === 2) return new Response('', { status: 503 });
+    const text = JSON.stringify(JSON.parse(body.contents[0].parts[0].text).lines);
+    return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+  } });
+  app.gemini('captions');
+  await settle();
+  app.video.currentTime = 18;
+  app.fire(140);
+  await settle();
+  assert.equal(app.status().enabled, false);
+  app.video.currentTime = 0;
+  app.gemini('captions');
+  await settle();
+  assert.equal(calls, 2);
+  assert.equal(app.status().translatedCount, 8);
+  app.video.currentTime = 18;
+  app.fire(140);
+  await settle();
+  assert.equal(calls, 3);
+  assert.equal(JSON.parse(app.geminiCalls[2].body.contents[0].parts[0].text).lines.line0, 'Line 8.');
+  assert.equal(app.status().translatedCount, 16);
 });
 
 test('Gemini audio sends one mono WAV and speaks the direct translation without Whisper or Ollama', async () => {
@@ -768,6 +845,45 @@ test('A failed line is retried without replacing the successful line', async () 
   assert.deepEqual(app.queries, ['Hello\nBye', 'Bye', 'Bye']);
   assert.equal(app.status().translatedCount, 2);
   assert.deepEqual(app.tts, ['Xin chào', 'Tạm biệt']);
+});
+
+test('Player button uses Google even with offline Ollama saved, including reload and navigation', async () => {
+  const app = setup({ translationEngine: 'ollama', offline: true });
+  app.clickPlayer();
+  assert.match(app.overlay['vietdub-toast'].textContent, /Google Dịch/);
+  await settle();
+  assert.equal(app.status().translationEngine, 'google');
+  assert.deepEqual(app.queries, ['Hello']);
+  assert.match(app.overlay['vietdub-toast'].textContent, /Google Dịch/);
+  assert.ok(app.reload({ videoId: 'A', from: '', engine: 'google' }).ok);
+  await settle();
+  app.navigate('B');
+  app.fire(650);
+  await settle();
+  assert.equal(app.status().translatedCount, 1);
+  assert.equal(app.localCalls.length, 0);
+  app.clickPlayer();
+  assert.equal(app.status().enabled, false);
+  assert.equal(app.status().translationEngine, 'ollama');
+  app.toggle();
+  await settle();
+  assert.equal(app.localCalls.length, 1);
+});
+
+test('Player waits for native captions when the direct request times out', async () => {
+  let signal;
+  const app = setup({ directCaptionReply: options => {
+    signal = options.signal;
+    throw new DOMException('Timed out', 'TimeoutError');
+  } });
+  app.clickPlayer();
+  await settle();
+  assert.ok(signal instanceof AbortSignal);
+  app.fire(6500);
+  await settle();
+  assert.equal(app.status().isLoadingSubs, true);
+  await app.capture('lang=en');
+  assert.equal(app.status().translatedCount, 1);
 });
 
 test('A mismatched caption stays rejected after the capture timeout', async () => {

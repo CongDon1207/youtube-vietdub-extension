@@ -22,9 +22,25 @@
   };
 
   let settings = { ...DEFAULT_SETTINGS };
+  let playerGoogle = false;
+
+  function translationEngine() {
+    return playerGoogle ? 'google' : settings.translationEngine;
+  }
 
   // Active video session state
   let currentVideoId = null;
+  const geminiCaptions = new Map();
+
+  function selectVideo(videoId) {
+    if (currentVideoId !== videoId) geminiCaptions.clear();
+    currentVideoId = videoId;
+  }
+
+  function geminiCueKey(cue) {
+    return JSON.stringify([cloudModel, sourceLang, cue.start, cue.end, cue.en]);
+  }
+
   let videoEl = null;
   let cues = []; // Array<{ id, start, end, nextStart, en, vi, translated }>
   let sourceLang = 'en';
@@ -223,7 +239,7 @@
 
   function usesGoogleNarration() {
     return !live && !cloudMode && !sourceLang.startsWith('vi') &&
-      settings.translationEngine === 'google' && settings.ttsEngine === 'google';
+      translationEngine() === 'google' && settings.ttsEngine === 'google';
   }
 
   function isTimedSound(text) {
@@ -431,19 +447,19 @@
   // =========================================================================
 
   function useLookahead() {
-    return cloudMode === 'captions' || settings.translationEngine === 'ollama';
+    return cloudMode === 'captions' || translationEngine() === 'ollama';
   }
 
   function translationBatchSize(urgent) {
     if (cloudMode === 'captions') return 8;
     // Minimize time to first speech on smaller local GPUs.
-    if (settings.translationEngine === 'ollama') return urgent ? 2 : 4;
+    if (translationEngine() === 'ollama') return urgent ? 2 : 4;
     return 16;
   }
 
   function requestTranslation(texts, context) {
     return sendBackgroundMessage({
-      type: 'TRANSLATE_BATCH', engine: cloudMode === 'captions' ? cloudProvider : settings.translationEngine, texts,
+      type: 'TRANSLATE_BATCH', engine: cloudMode === 'captions' ? cloudProvider : translationEngine(), texts,
       model: cloudModel,
       sl: sourceLang.startsWith('en') ? 'en' : 'auto', tl: 'vi', context
     });
@@ -491,6 +507,9 @@
       }
       cues[idx].vi = cleanDialogue(value);
       cues[idx].translated = true;
+      if (cloudProvider === 'gemini' && cloudMode === 'captions' && cues[idx].vi) {
+        geminiCaptions.set(geminiCueKey(cues[idx]), cues[idx].vi);
+      }
     }
     if (failed) {
       if (!retryTranslationAt) showToast(translationError, 4500, true);
@@ -525,7 +544,7 @@
     ttsPrefetchCache.clear();
     translatingChunks.clear();
     updatePlayerButtonUI();
-    showToast('Đang tải phụ đề video...', 4000);
+    showToast(playerGoogle ? 'Google Dịch · Đang tải phụ đề…' : 'Đang tải phụ đề video...', 4000);
 
     // Retry briefly if YouTube player hasn't populated tracks right after SPA navigation
     let tracksResp = null;
@@ -557,7 +576,7 @@
       'vietdub:fetch-caption',
       'vietdub:fetch-caption-response',
       { videoId, track: chosen },
-      6500
+      8500 // Allow 3 seconds for direct fetch and 4.5 seconds for native captions.
     );
 
     if (token !== sessionToken) return false;
@@ -575,13 +594,23 @@
       return false;
     }
 
+    if (cloudProvider === 'gemini' && cloudMode === 'captions' && !isAlreadyVi && geminiCaptions.size) {
+      for (const cue of cues) {
+        const saved = geminiCaptions.get(geminiCueKey(cue));
+        if (saved) {
+          cue.vi = saved;
+          cue.translated = true;
+        }
+      }
+    }
+
     // Determine starting cue index based on current playback position
     const now = videoEl ? videoEl.currentTime : 0;
     const active = findCueIndexAtTime(now);
     const startIdx = active >= 0 ? active : cues.findIndex(c => c.start > now);
 
-    if (!isAlreadyVi && (startIdx >= 0 || !useLookahead())) {
-      showToast('Đang dịch sang Tiếng Việt...', 3000);
+    if (!isAlreadyVi && !cues[startIdx]?.translated && (startIdx >= 0 || !useLookahead())) {
+      showToast(playerGoogle ? 'Google Dịch · Đang dịch phụ đề…' : 'Đang dịch sang Tiếng Việt...', 3000);
       const initialSize = translationBatchSize(true);
       const first = Math.max(0, startIdx);
       await translateRange(first, initialSize, token);
@@ -592,7 +621,9 @@
 
     isLoadingSubs = false;
     updatePlayerButtonUI();
-    if (!retryTranslationAt) showToast(`Đã bật thuyết minh Tiếng Việt (${cues.length} đoạn)`, 2800);
+    if (!retryTranslationAt) showToast(playerGoogle && !isAlreadyVi
+      ? 'Đã bật thuyết minh bằng Google Dịch'
+      : `Đã bật thuyết minh Tiếng Việt (${cues.length} đoạn)`, 2800);
     return true;
   }
 
@@ -1443,7 +1474,7 @@
     cloudModel = model;
     cloudProvider = useGemini ? 'gemini' : '';
     cloudMode = useGemini ? 'audio' : '';
-    currentVideoId = vid;
+    selectVideo(vid);
     sourceLang = useGemini ? 'auto' : 'en';
     cues = [];
     loadError = '';
@@ -1489,7 +1520,8 @@
     translatingChunks.clear();
     retryTranslationAt = 0;
     ttsWarning = '';
-    if (isLoadingSubs || live || cloudMode) cues = [];
+    if (isLoadingSubs || live || cloudMode || translationEngine() !== settings.translationEngine) cues = [];
+    playerGoogle = false;
     cloudProvider = '';
     cloudMode = '';
     cloudModel = '';
@@ -1522,21 +1554,23 @@
     lastTriggeredCueIndex = -1;
     watchAds();
     if (isAdShowing()) {
+      if (playerGoogle) showToast('Google Dịch · Sẽ tải phụ đề sau quảng cáo.');
       if (currentVideoId !== vid) cues = [];
-      currentVideoId = vid;
+      selectVideo(vid);
       syncAdState();
       startScheduler();
       return;
     }
 
     if (currentVideoId !== vid || cues.length === 0) {
-      currentVideoId = vid;
+      selectVideo(vid);
       const ok = await loadSubtitlesForVideo(vid, token);
       if (!ok || token !== sessionToken) {
         return;
       }
     } else {
-      showToast('Đã bật thuyết minh Tiếng Việt', 2000);
+      showToast(playerGoogle && !sourceLang.startsWith('vi')
+        ? 'Đã bật thuyết minh bằng Google Dịch' : 'Đã bật thuyết minh Tiếng Việt', 2000);
       const start = Math.max(0, findCueIndexAtTime(videoEl?.currentTime || 0));
       if (useLookahead()) translateRange(start, translationBatchSize(true), token);
       else translateAllInBackground(start, token);
@@ -1684,9 +1718,8 @@
     playerBtn.classList.toggle('vietdub-active', Boolean(settings.enabled));
     playerBtn.classList.toggle('vietdub-loading', Boolean(isLoadingSubs));
     playerBtn.setAttribute('aria-pressed', settings.enabled ? 'true' : 'false');
-    playerBtn.title = settings.enabled
-      ? 'Tắt thuyết minh Tiếng Việt (Alt+V)'
-      : 'Bật thuyết minh Tiếng Việt (Alt+V)';
+    playerBtn.title = settings.enabled ? 'Tắt thuyết minh' : 'Bật thuyết minh bằng Google Dịch';
+    playerBtn.setAttribute('aria-label', playerBtn.title);
   }
 
   function ensurePlayerButton() {
@@ -1703,7 +1736,6 @@
     playerBtn = document.createElement('button');
     playerBtn.type = 'button';
     playerBtn.className = 'ytp-button ytp-vietdub-btn';
-    playerBtn.setAttribute('aria-label', 'Thuyết minh Tiếng Việt');
     playerBtn.innerHTML = `
       <span class="vietdub-btn-inner">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1716,7 +1748,11 @@
     `;
     playerBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      toggleDubbing();
+      if (settings.enabled) return disableDubbing();
+      if (!getVideoIdFromUrl()) return enableDubbing();
+      if (settings.translationEngine !== 'google') cues = [];
+      playerGoogle = true;
+      enableDubbing();
     });
 
     controls.insertBefore(playerBtn, controls.firstChild);
@@ -1741,14 +1777,16 @@
     }
 
     const wasEnabled = settings.enabled && !live && !cloudMode;
+    const continueGoogle = wasEnabled && playerGoogle;
     endSession();
     cues = [];
     ttsPrefetchCache.clear();
     loadError = '';
-    currentVideoId = newVid;
+    selectVideo(newVid);
     injectUI();
     if (newVid && (wasEnabled || settings.autoEnable)) {
       // Keep the toggle available while the new player initializes.
+      playerGoogle = continueGoogle;
       settings.enabled = true;
       updatePlayerButtonUI();
       scheduleEnable(newVid, 650);
@@ -1788,7 +1826,7 @@
   chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
     settings = { ...DEFAULT_SETTINGS, ...stored, enabled: false };
     if (settings.ttsEngine !== 'speech') settings.ttsEngine = DEFAULT_SETTINGS.ttsEngine;
-    currentVideoId = getVideoIdFromUrl();
+    selectVideo(getVideoIdFromUrl());
     injectUI();
     if (settings.autoEnable && currentVideoId) {
       scheduleEnable(currentVideoId, 900);
@@ -1802,7 +1840,7 @@
       settings[key] = newValue;
     }
 
-    if (changes.ttsEngine && !changes.translationEngine) {
+    if (changes.ttsEngine && (!changes.translationEngine || playerGoogle)) {
       if (settings.ttsEngine !== 'speech') settings.ttsEngine = DEFAULT_SETTINGS.ttsEngine;
       ttsPrefetchCache.clear();
       ttsWarning = '';
@@ -1814,7 +1852,7 @@
 
     if (changes.translationEngine) {
       // Cloud sessions do not depend on the default Google/Ollama translationEngine.
-      if (cloudMode) return;
+      if (cloudMode || playerGoogle) return;
       const restart = settings.enabled;
       const wasLive = Boolean(live);
       if (restart) endSession();
@@ -1854,6 +1892,7 @@
         geminiModel: cloudProvider === 'gemini' ? cloudModel : '',
         ttsWarning,
         enabled: settings.enabled,
+        translationEngine: translationEngine(),
         isLoadingSubs,
         cueCount: cues.length,
         translatedCount: cues.filter((c) => c.translated).length,
@@ -1917,11 +1956,13 @@
       const vid = getVideoIdFromUrl();
       const from = cloudProvider === 'gemini' ? cloudMode : cloudProvider || (live ? 'whisper' : '');
       if (!vid || msg.videoId !== vid || msg.from !== from ||
-          msg.engine !== settings.translationEngine || (from && !msg.confirmed)) {
+          msg.engine !== translationEngine() || (from && !msg.confirmed)) {
         sendResponse({ ok: false });
         return false;
       }
+      const keepGoogle = playerGoogle;
       endSession();
+      playerGoogle = keepGoogle;
       cues = [];
       enableDubbing();
       sendResponse({ ok: true });
