@@ -25,8 +25,24 @@
     }
   }
 
+  function hasCaptionData(body) {
+    if (typeof body !== 'string' || !body.trim()) return false;
+    try {
+      if (body.trimStart().startsWith('{')) {
+        const { events } = JSON.parse(body);
+        return Array.isArray(events) && events.some(event => Array.isArray(event?.segs) &&
+          event.segs.some(seg => typeof seg?.utf8 === 'string' && seg.utf8.trim()));
+      }
+      const xml = new DOMParser().parseFromString(body, 'text/xml');
+      return !xml.querySelector('parsererror') &&
+        Array.from(xml.querySelectorAll('timedtext p[t], transcript text[start]')).some(n => n.textContent.trim());
+    } catch {
+      return false;
+    }
+  }
+
   function recordTimedText(urlStr, body) {
-    if (!body || body.trim().length < 20) return;
+    if (!hasCaptionData(body)) return;
     const meta = parseQuery(urlStr);
     if (!meta || !meta.v) return;
 
@@ -77,6 +93,7 @@
         promise
           .then((res) => {
             try {
+              if (!res.ok) return;
               const cloned = res.clone();
               cloned.text().then((txt) => recordTimedText(urlStr, txt)).catch(() => {});
             } catch (_e) {}
@@ -237,7 +254,7 @@
 
       const onCaptured = (ev) => {
         const entry = ev.detail;
-        if (matchesTrack(entry, videoId, track) && entry.body?.length > 20) {
+        if (matchesTrack(entry, videoId, track) && hasCaptionData(entry.body)) {
           finish(entry);
         }
       };
@@ -316,7 +333,7 @@
           });
           if (res.ok) {
             const text = await res.text();
-            if (text && text.trim().length > 20) {
+            if (hasCaptionData(text)) {
               return respond({
                 ok: true,
                 body: text,

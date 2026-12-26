@@ -12,10 +12,10 @@ const audioModel = 'gemini-3.8-flash';
 function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', secondCue = false,
   nativeStart, localHealth, directCaptionReply,
   translate = () => 'Xin chào', translateReply, delayAudio = false, captions, ttsEngine = 'google',
-  cloudReply, cloudPermission = true,
+  cloudReply, cloudPermission = true, localOnly = false,
   chunks = ['audio'], chunkLengths, translationEngine = 'google', offline = false,
   originalVolume = 0.15, autoDuck = true, audioGraph = false, noTracks = false,
-  ccButton = null, geminiKey = 'test-key', geminiReply, silent = false, listReply, ttsReply, noVoice = false,
+  ccButton = null, geminiKey = 'test-key', geminiReply, silent = false, listReply, ttsReply,
   geminiModels = [{ id: captionModel, audio: 'yes' }, { id: audioModel, audio: 'yes' }] } = {}) {
   const window = Object.assign(new EventTarget(), {
     location: new URL('https://www.youtube.com/watch?v=A')
@@ -117,11 +117,7 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
       }
     };
   }
-  window.speechSynthesis = {
-    getVoices: () => noVoice ? [] : [{ lang: 'vi-VN', name: 'Vietnamese' }],
-    cancel() {},
-    speak(utterance) { plays.push(utterance.text); utterance.onstart(); }
-  };
+  const syncWrites = [];
   let releaseAudio, background, content, audio, install;
   async function fetch(input, options) {
     const url = typeof input === 'string' ? input : input?.url || input?.href || String(input);
@@ -138,7 +134,7 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
         return listReply(new URL(url).searchParams.get('pageToken'));
       }
       const body = JSON.parse(options.body);
-      geminiCalls.push({ url, headers: options.headers, body });
+      geminiCalls.push({ url, headers: options.headers, body, signal: options.signal });
       if (geminiReply) return geminiReply(body);
       const fields = body.generationConfig.responseJsonSchema.required;
       const result = fields.includes('original')
@@ -175,10 +171,14 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
   const chrome = {
     permissions: { contains: async () => cloudPermission },
     storage: {
+      local: { setAccessLevel: async () => {} },
       session: { get: async () => session, set: async patch => Object.assign(session, patch) },
       sync: {
-        get: (defaults, cb) => cb({ ...defaults, autoEnable, ttsEngine, translationEngine, originalVolume, autoDuck }),
-        set: patch => { if (patch.ttsEngine) ttsEngine = patch.ttsEngine; }
+        get: (defaults, cb) => cb({ ...defaults, autoEnable, ttsEngine, translationEngine, originalVolume, autoDuck, localOnly }),
+        set: patch => {
+          syncWrites.push({ ...patch });
+          if (patch.ttsEngine) ttsEngine = patch.ttsEngine;
+        }
       },
       onChanged: { addListener(fn) { storageChanged = fn; } }
     },
@@ -197,8 +197,9 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
   };
   let now = Date.now();
   const context = vm.createContext({
+    importScripts: run,
     Date: { now: () => now, parse: Date.parse },
-    window, document, fetch, chrome, URL, CustomEvent, AbortSignal, btoa, atob, TextEncoder,
+    window, document, fetch, chrome, URL, CustomEvent, AbortController, AbortSignal, btoa, atob, TextEncoder,
     MutationObserver: class {
       constructor(callback) { this.callback = callback; }
       observe(target) {
@@ -231,7 +232,6 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
       }
     },
     XMLHttpRequest: class {},
-    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
     Audio: class {
       constructor() { audio = this; this.currentTime = 0; }
       pause() { this.paused = true; }
@@ -257,7 +257,7 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
   }
   return {
     video, player, queries, queryOptions, tts, plays, fire, overlay, localCalls, tracks, geminiCalls,
-    ttsRequests, session, graphState,
+    ttsRequests, session, graphState, syncWrites,
     localMessage(type, url = chrome.runtime.getURL('popup.html')) {
       return new Promise(resolve => {
         if (!background({ type }, { url }, resolve)) resolve(null);
@@ -267,6 +267,7 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
     translateBatch: (texts, sl = 'auto', tl = 'vi') =>
       new Promise(resolve => background({ type: 'TRANSLATE_BATCH', texts, sl, tl }, {}, resolve)),
     requestAudio: text => new Promise(resolve => background({ type: 'FETCH_TTS', text }, {}, resolve)),
+    setVoice: (voice, videoId = 'A') => message('SET_GEMINI_VOICE', { voice, videoId }),
     listCalls,
     listModels: () => new Promise(resolve => background(
       { type: 'LIST_GEMINI_MODELS', key: geminiKey }, { url: chrome.runtime.getURL('popup.html') }, resolve
@@ -310,6 +311,10 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
     }
   };
 }
+
+const voiceTests = require('./gemini-tts');
+voiceTests.registerVoiceTests({ setup, settle });
+require('./playback-regressions')({ setup, settle });
 
 test('Gemini list follows pages, filters incompatible endpoints and does not generate content', async () => {
   const entry = (id, extra = {}) => ({
@@ -534,7 +539,7 @@ for (const [name, options] of [
 
 const ttsAudio = () => new Response(new Uint8Array(200), { headers: { 'content-type': 'audio/mpeg' } });
 
-test('Google verification redirect uses a temporary voice, keeps Gemini and recovers after cooldown', async () => {
+test('Google TTS verification keeps Gemini captions without fallback and recovers after cooldown', async () => {
   let blocked = true;
   const app = setup({
     secondCue: true,
@@ -544,13 +549,13 @@ test('Google verification redirect uses a temporary voice, keeps Gemini and reco
   await settle();
   assert.equal(app.ttsRequests.length, 1);
   assert.equal(app.ttsRequests[0].options.redirect, 'manual');
-  assert.deepEqual(app.plays, ['Dịch line0']);
+  assert.deepEqual(app.plays, []);
   assert.ok(app.status().ttsWarning);
   assert.ok(app.session.googleTtsRetryAt);
   app.video.currentTime = 6.6;
   app.fire(140);
   await settle();
-  assert.deepEqual(app.plays, ['Dịch line0', 'Dịch line1']);
+  assert.deepEqual(app.plays, []);
   assert.equal(app.ttsRequests.length, 1);
   assert.equal(app.geminiCalls.length, 1);
   blocked = false;
@@ -562,9 +567,9 @@ test('Google verification redirect uses a temporary voice, keeps Gemini and reco
   assert.equal(app.status().ttsWarning, '');
 });
 
-test('A Google HTML challenge without any Vietnamese voice leaves subtitles, no retries or ducking', async () => {
+test('A Google HTML challenge leaves subtitles, no retries or ducking', async () => {
   const app = setup({
-    noVoice: true, ttsEngine: 'speech',
+    ttsEngine: 'google',
     ttsReply: () => new Response('<html>verification</html>'.repeat(10), { headers: { 'content-type': 'text/html' } })
   });
   app.toggle();
@@ -573,7 +578,7 @@ test('A Google HTML challenge without any Vietnamese voice leaves subtitles, no 
   assert.equal(app.ttsRequests.length, 1);
   assert.deepEqual(app.plays, []);
   assert.equal(app.video.volume, 0.45);
-  assert.match(app.status().ttsWarning, /thiếu giọng Việt/);
+  assert.match(app.status().ttsWarning, /Google TTS/);
   assert.equal(app.overlay['vietdub-subtitle-vi'].textContent, 'Xin chào');
 });
 
@@ -611,16 +616,17 @@ test('A retired voice setting migrates to Google TTS without changing Ollama tra
   assert.deepEqual(app.plays, ['audio']);
 });
 
-test('Local translation uses nearby context, buffers six cues and works with Web Speech', async () => {
+test('Local translation uses nearby context, buffers six cues and works with Google TTS', async () => {
   const captions = Array.from({ length: 12 }, (_, i) => ({
     tStartMs: i * 3000, dDurationMs: 2800, segs: [{ utf8: 'Line ' + i + '.' }]
   }));
-  const app = setup({ captions, translationEngine: 'ollama', ttsEngine: 'speech' });
+  const app = setup({ captions, translationEngine: 'ollama' });
   app.toggle();
   await settle();
   assert.equal(app.status().translatedCount, 6);
   assert.deepEqual(app.localCalls[0].data.context.after, ['Line 2.', 'Line 3.']);
-  assert.deepEqual(app.plays, ['Dịch Line 0.']);
+  assert.equal(app.tts[0], 'Dịch Line 0.');
+  assert.deepEqual(app.plays, ['audio']);
   app.video.currentTime = 12;
   app.fire(140);
   await settle();
@@ -682,15 +688,15 @@ test('Inline music is removed before translation, display and narration', async 
   assert.equal(app.overlay['vietdub-subtitle-vi'].textContent, vi);
 });
 
-test('Vietnamese Web Speech keeps lyrics, spoken mentions of music and asides', async () => {
+test('Vietnamese Google TTS keeps lyrics, spoken mentions of music and asides', async () => {
   const app = setup({
-    lang: 'vi', ttsEngine: 'speech',
+    lang: 'vi',
     captions: [{ segs: [{ utf8: '♪ Tôi yêu âm nhạc (nhất là jazz) ♫ [ÂM NHẠC và tiếng cười] (tiếng vỗ tay)!' }] }]
   });
   app.toggle();
   await settle();
   assert.deepEqual(app.queries, []);
-  assert.deepEqual(app.plays, ['Tôi yêu âm nhạc (nhất là jazz)!']);
+  assert.deepEqual(app.tts, ['Tôi yêu âm nhạc (nhất là jazz)!']);
 });
 
 test('A track of sound directions alone triggers neither translation nor TTS', async () => {
@@ -718,7 +724,7 @@ test('Sound-only translation is silent and does not trigger translation retries'
 
 test('Timed sentences start after music and continue across caption line breaks', async () => {
   const app = setup({
-    lang: 'vi', ttsEngine: 'speech',
+    lang: 'vi',
     captions: [
       { dDurationMs: 5000, segs: [
         { utf8: '[nhạc nền]' }, { utf8: ' Bạn', tOffsetMs: 1800 },
@@ -733,10 +739,14 @@ test('Timed sentences start after music and continue across caption line breaks'
   assert.deepEqual(app.plays, []);
   app.video.currentTime = 1.8;
   app.fire(140);
-  assert.deepEqual(app.plays, ['Bạn trằn trọc.']);
+  await settle();
+  assert.equal(app.tts[0], 'Bạn trằn trọc.');
+  assert.equal(app.plays.length, 1);
   app.video.currentTime = 4.4;
   app.fire(140);
-  assert.deepEqual(app.plays, ['Bạn trằn trọc.', 'Bạn đưa tay tìm điện thoại.']);
+  await settle();
+  assert.deepEqual(app.tts, ['Bạn trằn trọc.', 'Bạn đưa tay tìm điện thoại.']);
+  assert.equal(app.plays.length, 2);
 });
 
 test('Rolling caption display times do not split a short spoken phrase', async () => {
@@ -1016,7 +1026,7 @@ test('Switching ttsEngine keeps Gemini captions without re-calling API, and tran
   captionsApp.gemini('captions');
   await settle();
   assert.equal(captionsApp.geminiCalls.length, 1);
-  captionsApp.emitSyncChange({ ttsEngine: { newValue: 'speech' } });
+  captionsApp.emitSyncChange({ ttsEngine: { newValue: 'gemini' } });
   await settle();
   assert.equal(captionsApp.geminiCalls.length, 1);
   assert.equal(captionsApp.status().geminiMode, 'captions');
@@ -1072,6 +1082,8 @@ test('onSyncTick skips TTS playback while video is seeking', async () => {
   app.fire(140);
   assert.deepEqual(app.tts, []);
   app.video.seeking = false;
+  app.fire(140);
+  await settle();
   app.fire(140);
   assert.deepEqual(app.tts, ['Xin chào']);
 });
@@ -1152,7 +1164,7 @@ test('Changing subtitle size updates both lines during playback', async () => {
   assert.equal(app.overlay['vietdub-subtitle-en'].style.fontSize, '35px');
 });
 
-test('popup debounces slider writes, caches voice dropdown, checks permissions and picks newest Flash model', async () => {
+test('popup debounces slider writes, switches voices, checks permissions and picks newest Flash model', async () => {
   const elements = new Map();
   const makeEl = (id, overrides = {}) => {
     const listeners = new Map();
@@ -1195,7 +1207,9 @@ test('popup debounces slider writes, caches voice dropdown, checks permissions a
   for (const id of [
     'statusCard', 'statusTitle', 'modeBadge', 'statusMeta', 'statusActions', 'toggleBtn', 'reloadBtn',
     'panelBasic', 'panelAi', 'panelAdvanced',
-    'translationEngine', 'ttsEngine', 'speechVoiceWrap', 'speechVoiceUri', 'speechVoiceHint',
+    'translationEngine', 'ttsEngine',
+    'geminiTts', 'geminiVoice', 'applyGeminiVoice', 'stopGeminiVoice', 'geminiVoiceStatus',
+    'geminiRetention', 'rememberGemini', 'keyStorageHint',
     'voiceVolume', 'voiceVolumeVal', 'originalVolume', 'originalVolumeVal', 'autoDuck',
     'subtitleFontSizeWrap', 'subtitleFontSize', 'subtitleFontSizeVal',
     'subtitleSmaller', 'subtitleLarger', 'subtitlePreview', 'subtitleOriginal', 'subtitleHiddenHint',
@@ -1218,7 +1232,14 @@ test('popup debounces slider writes, caches voice dropdown, checks permissions a
   const segBtns = ['bilingual', 'vi', 'off'].map(value => makeEl('seg_' + value, { dataset: { value } }));
   const syncSets = [];
   const localSettings = {};
-  const keyStore = {};
+  const keyStore = {
+    geminiKey: 'fake-popup-key',
+    geminiModels: [
+      { id: 'gemini-2.0-flash', name: '2.0', audio: 'yes' },
+      { id: 'gemini-2.5-flash', name: '2.5', audio: 'yes' },
+      { id: 'gemini-2.5-pro', name: '2.5 Pro', audio: 'yes' }
+    ]
+  };
   const sentTabMessages = [];
   const confirmations = [];
   let accepted = false;
@@ -1243,20 +1264,16 @@ test('popup debounces slider writes, caches voice dropdown, checks permissions a
     },
     storage: {
       sync: {
-        get: (defaults, cb) => cb({ ...defaults }),
+        get: (defaults, cb) => cb({ ...defaults, ttsEngine: 'speech', localOnly: true }),
         set: patch => syncSets.push(patch)
       },
-      local: { get: async () => localSettings, set: patch => Object.assign(localSettings, patch) },
+      local: {
+        setAccessLevel: async ({ accessLevel }) => assert.equal(accessLevel, 'TRUSTED_CONTEXTS'),
+        get: async () => localSettings, set: patch => Object.assign(localSettings, patch),
+        remove: async key => { delete localSettings[key]; }
+      },
       session: {
-        get: async () => ({
-          ...keyStore,
-          geminiKey: 'k',
-          geminiModels: [
-            { id: 'gemini-2.0-flash', name: '2.0', audio: 'yes' },
-            { id: 'gemini-2.5-flash', name: '2.5', audio: 'yes' },
-            { id: 'gemini-2.5-pro', name: '2.5 Pro', audio: 'yes' }
-          ]
-        }),
+        get: async () => ({ ...keyStore }),
         set: async patch => Object.assign(keyStore, patch),
         remove: async keys => keys.forEach(k => delete keyStore[k])
       }
@@ -1269,7 +1286,7 @@ test('popup debounces slider writes, caches voice dropdown, checks permissions a
           lastStatusCb = cb;
           statusCb = () => cb({
             ok: true, videoId: 'A', enabled: true, retryingTranslation: true,
-            loadError: 'Thử lại', viVoices: [{ name: 'Hoài My', lang: 'vi-VN', voiceURI: 'hm' }]
+            loadError: 'Thử lại'
           });
           statusCb();
         } else if (cb) {
@@ -1285,7 +1302,7 @@ test('popup debounces slider writes, caches voice dropdown, checks permissions a
   const context = vm.createContext({
     document,
     window: {
-      speechSynthesis: { getVoices: () => [] }, addEventListener() {},
+      addEventListener() {},
       confirm(prompt) { confirmations.push(prompt); return accepted; }
     },
     chrome,
@@ -1295,7 +1312,9 @@ test('popup debounces slider writes, caches voice dropdown, checks permissions a
     setInterval: () => 0,
     clearInterval: () => {}
   });
-  vm.runInContext(readFileSync(join(__dirname, '..', 'popup.js'), 'utf8'), context, { filename: 'popup.js' });
+  for (const file of ['gemini-key.js', 'gemini-tts.js', 'gemini-voice-picker.js', 'popup.js']) {
+    vm.runInContext(readFileSync(join(__dirname, '..', file), 'utf8'), context, { filename: file });
+  }
   await settle();
   await settle();
 
@@ -1306,11 +1325,11 @@ test('popup debounces slider writes, caches voice dropdown, checks permissions a
   // Already-granted permissions hide banners without calling request().
   assert.equal(elements.get('geminiPermBanner').hidden, true);
   assert.equal(permRequests, 0);
-
-  // Voice dropdown is NOT rebuilt on identical status polls.
-  const initialRebuilds = elements.get('speechVoiceUri').rebuilds;
+  assert.equal(elements.get('ttsEngine').value, 'google');
+  assert.equal(elements.get('geminiTts').hidden, true);
+  assert.equal(sourceBtns[0].disabled, false);
+  assert.equal(sourceBtns[2].disabled, false);
   statusCb();
-  assert.equal(elements.get('speechVoiceUri').rebuilds, initialRebuilds);
 
   // Slider input debounces chrome.storage.sync.set writes.
   elements.get('voiceVolume').value = '80';
@@ -1351,7 +1370,7 @@ test('popup debounces slider writes, caches voice dropdown, checks permissions a
   sourceBtns[2].dispatch('click');
   lastStatusCb({
     ok: true, videoId: 'A', enabled: true, geminiMode: 'captions',
-    geminiModel: 'gemini-2.5-flash', viVoices: [{ name: 'Hoài My', lang: 'vi-VN', voiceURI: 'hm' }]
+    geminiModel: 'gemini-2.5-flash'
   });
   assert.equal(main.hidden, true);
   assert.equal(elements.get('stopDub').hidden, false);
@@ -1471,6 +1490,12 @@ test('popup debounces slider writes, caches voice dropdown, checks permissions a
   elements.get('subtitleSmaller').dispatch('click');
   assert.equal(slider.value, '14');
   assert.equal(elements.get('subtitleSmaller').disabled, true);
+  slider.dispatch('change');
+  assert.equal(syncSets.at(-1).subtitleFontSize, 14);
+  await voiceTests.checkPreferences({
+    elements, keyStore, localSettings, syncSets, sentTabMessages, lastStatusCb, settle,
+    confirm: value => { accepted = value; }
+  });
 });
 
 test('requestTranslation uses manual redirects and rejects opaqueredirect cleanly', async () => {
@@ -1762,6 +1787,77 @@ test('Dense narration changes gradually and respects the selected speed ceiling'
   await tickAt(app, 6);
   const third = loadDuration(app, 1);
   assert.ok(third < second && second - third <= 0.08 + 1e-6);
+});
+
+test('A long recording catches up in small steps before the next line takes over', async () => {
+  const app = narration(['First.', 'Second.', 'Third.']);
+  await settle();
+  const audio = app.audio;
+  const initial = loadDuration(app, 5.3);
+  assert.ok(initial <= 1.13 + 1e-6);
+  for (let step = 1; step <= 31; step++) {
+    const previous = audio.playbackRate;
+    audio.currentTime += previous * 0.14;
+    if (audio.currentTime >= audio.duration) break;
+    await tickAt(app, step * 0.14);
+    assert.equal(app.plays.length, 1, 'The first line was interrupted');
+    assert.ok(audio.playbackRate >= previous && audio.playbackRate <= previous + 0.031);
+    assert.ok(audio.playbackRate <= 1.65);
+  }
+  assert.ok(audio.currentTime >= audio.duration);
+  audio.onended();
+  await settle();
+  await tickAt(app, 4.25);
+  assert.equal(app.plays.length, 2);
+  assert.equal(loadDuration(app, 1), 1.05, 'Temporary acceleration leaked into the next line');
+});
+
+test('A split sentence keeps its correction across MP3s and honors a lower speed setting', async () => {
+  const app = narration(['First.', 'Second.', 'Third.'], [3, 3, 5], {
+    chunks: ['start', 'end'], chunkLengths: [120, 60]
+  });
+  await settle();
+  loadDuration(app, 3.6);
+  for (let step = 1; step <= 20; step++) {
+    app.audio.currentTime += app.audio.playbackRate * 0.14;
+    await tickAt(app, step * 0.14);
+  }
+  const rate = app.audio.playbackRate;
+  assert.ok(rate > 1.2);
+  app.audio.onended();
+  await settle();
+  assert.equal(app.audio.playbackRate, rate);
+  assert.equal(loadDuration(app, 1.8), rate);
+  app.emitSyncChange({ maxAutoRate: { newValue: 1.2 } });
+  assert.equal(app.audio.playbackRate, 1.2);
+});
+
+test('Pacing stays steady with spare time and stops at the selected limit under pressure', async () => {
+  for (const duration of [3.8, 8]) {
+    const app = narration(['First.', 'Second.', 'Third.']);
+    await settle();
+    app.emitSyncChange({ maxAutoRate: { newValue: 1.2 } });
+    loadDuration(app, duration);
+    for (let step = 1; step <= 20; step++) {
+      app.audio.currentTime += app.audio.playbackRate * 0.14;
+      await tickAt(app, step * 0.14);
+      assert.ok(app.audio.playbackRate <= 1.2);
+    }
+    assert.equal(app.audio.playbackRate, duration === 8 ? 1.2 : 1.05);
+  }
+});
+
+test('Changing playback speed while paused updates the same recording on resume', async () => {
+  const app = narration(['First.', 'Second.', 'Third.']);
+  await settle();
+  loadDuration(app, 3);
+  app.pause(true);
+  app.video.playbackRate = 1.5;
+  app.video.dispatchEvent(new Event('ratechange'));
+  assert.equal(app.audio.paused, true);
+  app.pause(false);
+  assert.equal(app.audio.playbackRate, 1.05 * 1.5);
+  assert.equal(app.tts.length, 2);
 });
 
 test('Seeking drops any pending pause and rate history', async () => {

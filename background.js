@@ -1,11 +1,12 @@
 // YouTube VietDub — Background Service Worker
 // Handles batch Google Translation and Google TTS MP3 fetching with in-memory LRU caching.
+importScripts('gemini-tts.js');
+chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
 const DEFAULT_SETTINGS = {
   enabled: false,
   translationEngine: 'google',
-  ttsEngine: 'google',       // 'google' | 'speech'
-  speechVoiceUri: '',        // Selected Web Speech API voice URI (if ttsEngine === 'speech')
+  ttsEngine: 'google',       // 'google' | 'gemini' (requires per-video activation)
   voiceVolume: 1.0,          // 0.1 - 1.0
   originalVolume: 0.15,      // 0.0 - 1.0 (YouTube video volume while dubbing is active)
   autoDuck: true,            // Duck original video volume during speech, restore in long pauses
@@ -26,11 +27,10 @@ let ttsQueue = Promise.resolve();
 let googleTtsRetryAt = 0;
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.sync.get(null, (existing) => {
-    const merged = { ...DEFAULT_SETTINGS, ...existing };
-    // Retired voice engines revert to the default on update.
-    if (merged.ttsEngine !== 'speech') merged.ttsEngine = DEFAULT_SETTINGS.ttsEngine;
-    chrome.storage.sync.set(merged);
+  chrome.storage.sync.get('ttsEngine', ({ ttsEngine }) => {
+    if (ttsEngine !== 'google' && ttsEngine !== 'gemini') {
+      chrome.storage.sync.set({ ttsEngine: DEFAULT_SETTINGS.ttsEngine });
+    }
   });
 });
 
@@ -345,6 +345,7 @@ function geminiModelInfo(model) {
 async function listGeminiModels(key) {
   if (!key) return { ok: false, error: 'Nhập khóa API trước khi tải danh sách.' };
   const models = new Map();
+  let hasSpeechModel = false;
   const tokens = new Set();
   const signal = AbortSignal.timeout(15000);
   let token;
@@ -358,6 +359,7 @@ async function listGeminiModels(key) {
     if (!res.ok) return geminiError(res.status);
     const page = await res.json();
     for (const item of page.models || []) {
+      if (item?.name === 'models/' + GeminiTts.model) hasSpeechModel = true;
       const model = geminiModelInfo(item);
       if (model) models.set(model.id, model);
     }
@@ -365,7 +367,7 @@ async function listGeminiModels(key) {
     if (tokens.has(token)) return { ok: false, error: 'Danh sách model bị lặp. Hãy thử tải lại.' };
     tokens.add(token);
   } while (token);
-  if (!models.size) return { ok: false, error: 'Khóa này chưa có model Gemini phù hợp để dịch.' };
+  if (!models.size && !hasSpeechModel) return { ok: false, error: 'No compatible Gemini translation or speech model.' };
   return { ok: true, models: [...models.values()].sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true })) };
 }
 
@@ -610,6 +612,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     translateBatch(message.texts || [], message.sl || 'auto', message.tl || 'vi')
       .then((translations) => sendResponse({ ok: true, translations }))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (message.type === 'CANCEL_GEMINI_TTS') {
+    GeminiTts.cancel(_sender.tab?.id);
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message.type === 'FETCH_GEMINI_TTS') {
+    GeminiTts.synthesize(message, _sender.tab?.id).then(sendResponse).catch(() =>
+      sendResponse({ ok: false, error: 'Gemini TTS failed. Check your connection and try again.' }));
     return true;
   }
 

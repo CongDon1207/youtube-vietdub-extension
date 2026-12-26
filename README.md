@@ -19,7 +19,21 @@ Tab **Dịch** dùng để chọn nguồn dịch, tab **Giọng đọc** để c
 
 Khi bật lại Gemini với cùng mô hình trên cùng video, VietDub dùng lại các đoạn phụ đề đã dịch trong tab đó. Bản dịch tạm được xóa khi chuyển video, tải lại trang hoặc đóng tab.
 
-Khóa chỉ được lưu trong phiên Chrome hiện tại. Xem [giá API](https://ai.google.dev/gemini-api/docs/pricing) và [giới hạn sử dụng](https://ai.google.dev/gemini-api/docs/rate-limits) trước khi dùng. Cần bật dịch đám mây cho từng video. OpenRouter, Groq, DeepSeek và Cloudflare Workers AI cũng hỗ trợ dịch phụ đề.
+Cloud translation must be enabled for each video. Check [API pricing](https://ai.google.dev/gemini-api/docs/pricing) and [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits) before use. OpenRouter, Groq, DeepSeek and Cloudflare Workers AI also support caption translation.
+
+### Gemini key storage
+
+Keys stay in the current Chrome session by default. After setting up Gemini, select **Remember on this device** and confirm the warning to keep the Gemini key and model list in this browser profile. The extension does not encrypt the saved key. Anyone with profile access may be able to use it. Avoid shared devices.
+
+**Use session only** removes the local copy. The delete key button clears both copies. Replacing the key requires a new opt-in. Remembering a key does not enable cloud translation or speech.
+
+### Default narration voice
+
+Choose **Google TTS** or **Gemini TTS** in the voice tab's **Default narration voice** menu. VietDub remembers the engine. New installations and old browser voice settings use Google TTS, which needs no API key. The previous local-only setting no longer restricts translation or narration. Ollama and Whisper still work locally. Both narration services send translated text to Google when used.
+
+Choosing **Gemini TTS** pauses narration until you enable it for the current video. Set up Gemini access in the translation tab, start dubbing with any translation source, choose one of the 30 [Gemini voices](https://ai.google.dev/gemini-api/docs/speech-generation) and click **Enable for this video**. Gemini 3.8 Flash-Lite TTS may charge per request, including one prefetched line.
+
+**Turn off**, stopping dubbing or leaving the video clears the active Gemini voice. Select **Google TTS** to resume Google narration. If speech fails, captions continue without switching providers.
 
 ## Ví dụ 2 — Dùng Qwen3 trên máy Windows x64
 

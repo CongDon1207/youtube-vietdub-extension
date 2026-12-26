@@ -4,7 +4,6 @@ const DEFAULT_SETTINGS = {
   enabled: false,
   translationEngine: 'google',
   ttsEngine: 'google',
-  speechVoiceUri: '',
   voiceVolume: 1.0,
   originalVolume: 0.15,
   autoDuck: true,
@@ -32,9 +31,6 @@ const els = {
   },
 
   ttsEngine: document.getElementById('ttsEngine'),
-  speechVoiceWrap: document.getElementById('speechVoiceWrap'),
-  speechVoiceUri: document.getElementById('speechVoiceUri'),
-  speechVoiceHint: document.getElementById('speechVoiceHint'),
 
   voiceVolume: document.getElementById('voiceVolume'),
   voiceVolumeVal: document.getElementById('voiceVolumeVal'),
@@ -103,10 +99,10 @@ let hasCloudKey = false;
 let hasCloudPerm = false;
 let hasLocalPerm = false;
 let cloudModels = [];
-let lastVoiceSignature = null;
 let whisperReadyInTab = false;
 let activeCloudMode = '';
 let currentSettings = { ...DEFAULT_SETTINGS };
+const updateGeminiVoice = createGeminiVoicePicker();
 
 let pendingSyncPatch = {};
 let syncDebounceTimer = null;
@@ -265,17 +261,20 @@ function updateTranslation() {
     (whisper && (localBusy || !localInfo?.whisper));
   const target = whisper ? 'Whisper + ' + provider : gemini && audio ? 'Gemini dịch âm thanh' : provider;
   els.toggleBtn.textContent = starting ? 'Đang bật…' : (activeSource ? 'Chuyển sang ' : 'Bật ') + target;
-  const defaultName = currentSettings.translationEngine === 'ollama' ? modelName(localInfo?.selectedModel) : 'Google Dịch';
+  const defaultName = currentSettings.translationEngine === 'ollama'
+    ? modelName(localInfo?.selectedModel) : 'Google Dịch';
   byId('defaultSource').textContent = 'Mặc định dùng ' + defaultName + ' để dịch phụ đề.';
   const privacy = [cloud ? (audio ? 'Gemini nhận âm thanh video.' : provider + ' nhận phụ đề gốc.')
     : local ? 'Văn bản được dịch trên máy.' : 'Google Dịch nhận văn bản gốc.'];
   if (whisper) privacy.push('Whisper xử lý âm thanh trên máy.');
-  privacy.push(currentSettings.ttsEngine === 'google' ? 'Google TTS nhận bản dịch để tạo giọng đọc.' : 'Một số giọng trình duyệt dùng mạng.');
+  if (currentSettings.ttsEngine === 'gemini') privacy.push('Gemini TTS receives translated text only after you enable it for this video.');
+  else privacy.push('Google TTS receives translated text for narration.');
   els.dataHint.textContent = privacy.join(' ');
 }
 
-function updateSpeechVoiceVisibility() {
-  els.speechVoiceWrap.hidden = currentSettings.ttsEngine !== 'speech';
+function updateVoiceOptions() {
+  els.ttsEngine.value = currentSettings.ttsEngine;
+  byId('geminiTts').hidden = currentSettings.ttsEngine !== 'gemini';
   updateReloadButton();
   updateTranslation();
 }
@@ -475,41 +474,6 @@ async function checkLocal(required, silent = false, launch = false) {
   }
 }
 
-function populateSpeechVoices(tabVoices = []) {
-  const localVoices = (window.speechSynthesis ? window.speechSynthesis.getVoices() : [])
-    .filter((v) => v.lang && (v.lang.toLowerCase().startsWith('vi') || /viet/i.test(v.name)))
-    .map((v) => ({ name: v.name, lang: v.lang, voiceURI: v.voiceURI }));
-
-  const map = new Map();
-  for (const v of [...tabVoices, ...localVoices]) {
-    if (!map.has(v.voiceURI)) map.set(v.voiceURI, v);
-  }
-  const voices = Array.from(map.values());
-  const signature = voices.map((v) => `${v.voiceURI}|${v.name}|${v.lang}`).join('\n');
-
-  if (signature === lastVoiceSignature && els.speechVoiceUri.options?.length > 0) {
-    if (document.activeElement !== els.speechVoiceUri && voices.length > 0) {
-      els.speechVoiceUri.value = currentSettings.speechVoiceUri || '';
-    }
-    return;
-  }
-  lastVoiceSignature = signature;
-
-  els.speechVoiceUri.replaceChildren();
-  if (voices.length === 0) {
-    els.speechVoiceUri.add(new Option('Không tìm thấy giọng tiếng Việt trên máy', ''));
-    els.speechVoiceHint.textContent =
-      'Không tìm thấy giọng tiếng Việt. Hãy chọn Google TTS.';
-  } else {
-    els.speechVoiceUri.add(new Option('Tự chọn giọng tiếng Việt', ''));
-    for (const v of voices) {
-      els.speechVoiceUri.add(new Option(`${v.name} (${v.lang})`, v.voiceURI));
-    }
-    els.speechVoiceUri.value = currentSettings.speechVoiceUri || '';
-    els.speechVoiceHint.textContent = `Tìm thấy ${voices.length} giọng tiếng Việt.`;
-  }
-}
-
 function chooseDefaultGeminiModel(options, savedId) {
   if (!options.length) return '';
   if (savedId && options.some((m) => m.id === savedId)) return savedId;
@@ -551,6 +515,12 @@ function updateCloudControls() {
     select.disabled = blocked || !select.options[select.options.length - 1]?.value;
   }
   els.forgetGemini.hidden = !hasCloudKey;
+  byId('geminiRetention').hidden = !gemini || !hasCloudKey;
+  byId('rememberGemini').disabled = cloudBusy || editing;
+  byId('rememberGemini').textContent = GeminiKeyStore.remembered ? 'Use session only' : 'Remember on this device';
+  byId('keyStorageHint').textContent = GeminiKeyStore.remembered
+    ? 'Saved on this device without encryption by the extension. Deleting the key clears both copies.'
+    : 'Session only. Saving on shared devices can expose your key.';
   updateTranslation();
   const audio = cloudModels.find(m => m.id === els.geminiAudioModel.value);
   els.geminiAudioHint.hidden = !gemini || audio?.audio !== 'unknown';
@@ -650,10 +620,13 @@ async function loadCloudModels() {
     if (oldKey && (key !== oldKey || account !== savedAccount)) await stopCloudTabs(id);
     const patch = { [id + 'Key']: key, [id + 'Models']: result.models };
     if (id === 'cloudflare') patch.cloudflareAccount = account;
-    await chrome.storage.session.set(patch);
+    if (id === 'gemini') await GeminiKeyStore.replace(patch);
+    else await chrome.storage.session.set(patch);
     els.geminiKey.value = '';
     await restoreCloudModels();
-    els.geminiStatus.textContent = cloudSources[id].name + ' · ' + result.models.length + ' mô hình';
+    els.geminiStatus.textContent = id === 'gemini' && !result.models.length
+      ? 'Gemini TTS is available. Choose another translation source.'
+      : cloudSources[id].name + ' · ' + result.models.length + ' mô hình';
   } catch {
     els.geminiStatus.textContent = 'Không lấy được danh sách mô hình. Kiểm tra quyền kết nối và thử lại.';
   } finally {
@@ -737,6 +710,7 @@ async function startTranslation() {
 }
 
 function renderStatus(status) {
+  updateGeminiVoice(status);
   activeVideoId = status?.ok ? status.videoId : null;
   const running = Boolean(activeVideoId && status.enabled);
   whisperReadyInTab = Boolean(running && status.whisper);
@@ -775,13 +749,15 @@ function renderStatus(status) {
     state = 'error';
     title = 'Không thể thuyết minh';
     meta = uiError(status.loadError);
+  } else if (running && currentSettings.ttsEngine === 'gemini' && !status.geminiVoice) {
+    title = 'Gemini TTS is off';
+    meta = 'Choose a voice in the voice tab to enable narration for this video.';
   }
   els.statusCard.dataset.state = state;
   if (els.statusTitle.textContent !== title) els.statusTitle.textContent = title;
   els.statusMeta.textContent = meta;
   updateReloadButton();
   updateCloudControls();
-  if (Array.isArray(status?.viVoices)) populateSpeechVoices(status.viVoices);
 }
 
 function queryActiveTabStatus() {
@@ -830,8 +806,12 @@ function bindEvents() {
   });
 
   els.ttsEngine.addEventListener('change', () => {
+    if (els.ttsEngine.value === 'google' && !window.confirm('Send translated text to Google TTS for narration?')) {
+      els.ttsEngine.value = currentSettings.ttsEngine;
+      return;
+    }
     saveSetting({ ttsEngine: els.ttsEngine.value });
-    updateSpeechVoiceVisibility();
+    updateVoiceOptions();
   });
 
   els.cloudProvider.addEventListener('change', () => {
@@ -871,22 +851,27 @@ function bindEvents() {
       updateCloudControls();
     });
   }
-  els.forgetGemini.addEventListener('click', async () => {
-    const id = selectedProvider;
+  byId('rememberGemini').addEventListener('click', changeGeminiRetention);
+  async function forgetProviderKey(id, status) {
+    if (cloudBusy) return;
     cloudBusy = true;
     updateCloudControls();
     try {
-      await chrome.storage.session.remove([id + 'Key', id + 'Models', id + 'Account']);
+      if (id === 'gemini') await GeminiKeyStore.forget();
+      else await chrome.storage.session.remove([id + 'Key', id + 'Models', id + 'Account']);
       els.geminiKey.value = '';
       await stopCloudTabs(id);
       await restoreCloudModels();
-      els.geminiStatus.textContent = cloudSources[id].name + ' · Đã xóa khóa trong phiên.';
+      status.textContent = cloudSources[id].name + ' · Key deleted.';
       queryActiveTabStatus();
+    } catch {
+      status.textContent = 'Could not finish removing the key. Please try again.';
     } finally {
       cloudBusy = false;
       updateCloudControls();
     }
-  });
+  }
+  els.forgetGemini.addEventListener('click', () => forgetProviderKey(selectedProvider, els.geminiStatus));
 
   els.checkLocal.addEventListener('click', () => checkLocal());
   els.startLocal.addEventListener('click', () => checkLocal(null, false, true));
@@ -899,10 +884,6 @@ function bindEvents() {
   localModel.addEventListener('change', () => {
     pendingModel = localModel.value;
     updateTranslation();
-  });
-
-  els.speechVoiceUri.addEventListener('change', () => {
-    saveSetting({ speechVoiceUri: els.speechVoiceUri.value });
   });
 
   els.voiceVolume.addEventListener('input', () => {
@@ -975,13 +956,14 @@ function bindEvents() {
 }
 
 function init() {
-  const ready = chrome.storage.local.get('cloudProvider').then(saved => switchProvider(saved.cloudProvider));
+  const ready = GeminiKeyStore.restore().catch(() => {
+    els.geminiStatus.textContent = 'Could not restore local Gemini settings.';
+  }).then(() => chrome.storage.local.get('cloudProvider')).then(saved => switchProvider(saved.cloudProvider));
   chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
     currentSettings = { ...DEFAULT_SETTINGS, ...stored };
-    if (currentSettings.ttsEngine !== 'speech') currentSettings.ttsEngine = DEFAULT_SETTINGS.ttsEngine;
+    if (currentSettings.ttsEngine !== 'gemini') currentSettings.ttsEngine = DEFAULT_SETTINGS.ttsEngine;
 
     source = currentSettings.translationEngine;
-    els.ttsEngine.value = currentSettings.ttsEngine;
     els.voiceVolume.value = String(Math.round(currentSettings.voiceVolume * 100));
     els.originalVolume.value = String(Math.round(currentSettings.originalVolume * 100));
     els.autoDuck.checked = Boolean(currentSettings.autoDuck);
@@ -992,14 +974,9 @@ function init() {
 
     updateSliderLabels();
     updateSubtitleModeUI();
-    updateSpeechVoiceVisibility();
-    populateSpeechVoices();
+    updateVoiceOptions();
     ready.then(queryActiveTabStatus);
   });
-
-  if (window.speechSynthesis) {
-    window.speechSynthesis.onvoiceschanged = () => populateSpeechVoices();
-  }
 
   bindEvents();
   setInterval(queryActiveTabStatus, 1200);

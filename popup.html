@@ -104,6 +104,10 @@
           <button id="refreshGemini">Lấy danh sách</button>
           <button id="forgetGemini" disabled title="Xóa khóa API của nhà cung cấp này">Xóa khóa</button>
         </div>
+        <div id="geminiRetention" class="stack" hidden>
+          <small id="keyStorageHint"></small>
+          <button id="rememberGemini" type="button">Remember on this device</button>
+        </div>
         <small id="geminiStatus" class="notice" role="status"></small>
       </div>
 
@@ -154,16 +158,24 @@
     </section>
 
     <section id="panelAi" role="tabpanel" aria-labelledby="tabAi" hidden>
-      <label>Giọng thuyết minh
+      <label>Default narration voice
         <select id="ttsEngine">
           <option value="google">Google TTS</option>
-          <option value="speech">Giọng của trình duyệt</option>
+          <option value="gemini">Gemini TTS</option>
         </select>
       </label>
-      <label id="speechVoiceWrap" hidden>Giọng tiếng Việt
-        <select id="speechVoiceUri"></select>
-        <small id="speechVoiceHint"></small>
-      </label>
+      <div class="stack" id="geminiTts" hidden>
+        <label>Voice for this video
+          <select id="geminiVoice"></select>
+        </label>
+        <small>Subtitles only until you enable Gemini TTS for this video. It uses the Gemini key from the translation tab.</small>
+        <small class="notice">Google receives the Vietnamese narration and may charge per request, including one line ahead.</small>
+        <div class="row">
+          <button id="applyGeminiVoice" disabled>Enable for this video</button>
+          <button id="stopGeminiVoice" hidden>Turn off</button>
+        </div>
+        <small id="geminiVoiceStatus" role="status"></small>
+      </div>
       <div class="group">
         <h2>Âm lượng</h2>
         <label><span class="row">Thuyết minh <output id="voiceVolumeVal">100%</output></span>
@@ -213,6 +225,9 @@
       </div>
     </section>
   </main>
+  <script src="gemini-key.js"></script>
+  <script src="gemini-tts.js"></script>
+  <script src="gemini-voice-picker.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
