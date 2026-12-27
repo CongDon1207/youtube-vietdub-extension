@@ -6,6 +6,46 @@ module.exports = function registerPlaybackTests({ setup, settle }) {
     tStartMs: i * 3000, dDurationMs: 2800, segs: [{ utf8: 'Line ' + i + '.' }]
   }));
 
+  test('YouTube speaker markers stay out of Gemini captions and narration', async () => {
+    const app = setup({
+      captions: [{ segs: [{ utf8: '>' }, { utf8: '> My name is Alex [music] >> Hi!' }] }],
+      geminiReply() {
+        const text = JSON.stringify({ line0: '>> Alex. > > Hi!' });
+        return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+      }
+    });
+    app.gemini('captions');
+    await settle();
+    const input = JSON.parse(app.geminiCalls[0].body.contents[0].parts[0].text);
+    assert.equal(input.lines.line0, 'My name is Alex Hi!');
+    assert.equal(app.overlay['vietdub-subtitle-en'].textContent, input.lines.line0);
+    assert.equal(app.overlay['vietdub-subtitle-vi'].textContent, 'Alex. Hi!');
+    assert.deepEqual(app.tts, ['Alex. Hi!']);
+  });
+
+  test('Narration skips caption decorations and noise but keeps meaningful symbols', async () => {
+    const app = setup({
+      lang: 'vi',
+      captions: [{ segs: [{ utf8: '» [background noise] C++:\n> Is 5 > 3?\n• 50%\n▶ 8 >> 1' }] }]
+    });
+    app.toggle();
+    await settle();
+    assert.deepEqual(app.tts, ['C++: Is 5 > 3? 50% 8 >> 1']);
+  });
+
+  test('Speaker markers and music alone stay silent while comparisons remain intact', async () => {
+    const app = setup({ captions: [
+      { segs: [{ utf8: '>> [music]' }] },
+      { tStartMs: 3000, segs: [{ utf8: '>> Is 5 > 3?' }] }
+    ] });
+    app.gemini('captions');
+    await settle();
+    assert.equal(app.status().cueCount, 1);
+    assert.deepEqual(app.tts, []);
+    const input = JSON.parse(app.geminiCalls[0].body.contents[0].parts[0].text);
+    assert.deepEqual(input.lines, { line0: 'Is 5 > 3?' });
+  });
+
   test('Google waits while paused and only translates a small window near playback', async () => {
     const app = setup({ captions, translateReply: line => Response.json([[[line]]]) });
     app.pause(true);

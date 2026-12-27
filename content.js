@@ -161,6 +161,7 @@
   const soundLabels = new Set([
     'applause', 'clapping', 'cheering', 'cheers', 'laughter', 'laughing', 'laughs',
     'chuckles', 'sighs', 'gasps', 'coughs', 'silence', 'inaudible', 'sfx', 'beep',
+    'noise', 'background noise', 'static',
     'sound effect', 'sound effects', 'bell rings', 'door opens', 'door closes', 'door slams',
     'âm nhạc', 'nhạc', 'nhạc nền', 'nhạc nhẹ', 'nhạc mở đầu', 'nhạc không lời',
     'nhạc du dương', 'im lặng', 'không nghe rõ', 'hiệu ứng âm thanh', 'vỗ tay',
@@ -185,6 +186,10 @@
 
   function cleanDialogue(text) {
     const dialogue = stripSoundMarkers(text)
+      // Strip speaker and list markers before merging lines or requesting speech.
+      .replace(/(^|[.!?…])\s*(?:>(?:\s*>)+|[»›►▶•→]+\uFE0F?|>(?=\s*\p{L}))/gmu, '$1 ')
+      // A speaker change can also interrupt a sentence. Keep numeric shifts like 8 >> 1.
+      .replace(/(?<!\S)>(?:\s*>)+(?=\s*(?:\p{L}|$))/gu, ' ')
       .replace(/\s+/g, ' ')
       .replace(/ +([,.;:!?…])/g, '$1')
       .trim();
