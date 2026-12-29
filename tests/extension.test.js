@@ -10,7 +10,7 @@ const captionModel = 'gemini-3.1-flash-lite';
 const audioModel = 'gemini-3.8-flash';
 
 function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', secondCue = false,
-  nativeStart, localHealth, directCaptionReply,
+  nativeStart, localHealth, localTask, directCaptionReply, localSmartSync = true,
   translate = () => 'Xin chào', translateReply, delayAudio = false, captions, ttsEngine = 'google',
   cloudReply, cloudPermission = true, localOnly = false,
   chunks = ['audio'], chunkLengths, translationEngine = 'google', offline = false,
@@ -21,7 +21,17 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
     location: new URL('https://www.youtube.com/watch?v=A')
   });
   const video = Object.assign(new EventTarget(), {
-    volume, currentTime: 0, paused: false, playbackRate: 1, seeking: false
+    volume, currentTime: 0, paused: false, playbackRate: 1, seeking: false,
+    pause() {
+      if (this.paused) return;
+      this.paused = true;
+      this.dispatchEvent(new Event('pause'));
+    },
+    async play() {
+      if (!this.paused) return;
+      this.paused = false;
+      this.dispatchEvent(new Event('play'));
+    }
   });
   const overlay = {};
   const createClassList = () => {
@@ -147,7 +157,8 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
       const data = path === '/listen' ? options.body : JSON.parse(options.body);
       localCalls.push({ path, data });
       if (path === '/health' && localHealth) return localHealth();
-      if (offline) throw new Error('Offline');
+      if (localTask && path !== '/health') return localTask(path, data);
+      if (offline) throw new TypeError('Failed to fetch');
       if (path === '/listen') return Response.json({ text: '[Music] Hello' });
       return Response.json({ translations: data.lines.map(line => 'Dịch ' + line) });
     }
@@ -174,7 +185,7 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
       local: { setAccessLevel: async () => {} },
       session: { get: async () => session, set: async patch => Object.assign(session, patch) },
       sync: {
-        get: (defaults, cb) => cb({ ...defaults, autoEnable, ttsEngine, translationEngine, originalVolume, autoDuck, localOnly }),
+        get: (defaults, cb) => cb({ ...defaults, autoEnable, ttsEngine, translationEngine, originalVolume, autoDuck, localOnly, localSmartSync }),
         set: patch => {
           syncWrites.push({ ...patch });
           if (patch.ttsEngine) ttsEngine = patch.ttsEngine;
@@ -199,6 +210,7 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
   const context = vm.createContext({
     importScripts: run,
     Date: { now: () => now, parse: Date.parse },
+    performance: { now: () => now },
     window, document, fetch, chrome, URL, CustomEvent, AbortController, AbortSignal, btoa, atob, TextEncoder,
     MutationObserver: class {
       constructor(callback) { this.callback = callback; }
@@ -249,6 +261,7 @@ function setup({ volume = 0.45, autoEnable = false, direct = true, lang = 'en', 
   install();
   chrome.runtime.onMessage.addListener = fn => { content = fn; };
   run('page-bridge.js');
+  run('local-playback.js');
   run('content.js');
   function message(type, args) {
     let result;
@@ -616,25 +629,7 @@ test('A retired voice setting migrates to Google TTS without changing Ollama tra
   assert.deepEqual(app.plays, ['audio']);
 });
 
-test('Local translation uses nearby context, buffers six cues and works with Google TTS', async () => {
-  const captions = Array.from({ length: 12 }, (_, i) => ({
-    tStartMs: i * 3000, dDurationMs: 2800, segs: [{ utf8: 'Line ' + i + '.' }]
-  }));
-  const app = setup({ captions, translationEngine: 'ollama' });
-  app.toggle();
-  await settle();
-  assert.equal(app.status().translatedCount, 6);
-  assert.deepEqual(app.localCalls[0].data.context.after, ['Line 2.', 'Line 3.']);
-  assert.equal(app.tts[0], 'Dịch Line 0.');
-  assert.deepEqual(app.plays, ['audio']);
-  app.video.currentTime = 12;
-  app.fire(140);
-  await settle();
-  const translations = app.localCalls.filter(call => call.path === '/translate');
-  assert.equal(translations.length, 3);
-  assert.deepEqual(translations[2].data.context.before, ['Line 4.', 'Line 5.']);
-  assert.deepEqual(app.queries, []);
-});
+require('./local-playback')({ setup, settle });
 
 test('No remote translation fallback when Ollama is unreachable', async () => {
   const app = setup({ offline: true, translationEngine: 'ollama' });
@@ -877,7 +872,7 @@ test('Player button uses Google even with offline Ollama saved, including reload
   assert.equal(app.status().translationEngine, 'ollama');
   app.toggle();
   await settle();
-  assert.equal(app.localCalls.length, 1);
+  assert.deepEqual(app.localCalls.map(c => c.path), ['/translate', '/health']);
 });
 
 test('Player waits for native captions when the direct request times out', async () => {
@@ -1107,53 +1102,7 @@ test('FETCH_TTS returns chunkLengths and adaptive rate weights remaining chunks 
   assert.equal(audio.playbackRate, 1.05);
 });
 
-test('Only a permitted popup can start local AI, and existing services are reused', async () => {
-  let launches = 0;
-  const nativeStart = () => { launches++; };
-  const app = setup({ nativeStart, localHealth: () => Response.json({ ollamaOnline: true }) });
-  assert.equal(await app.localMessage('START_LOCAL', 'https://www.youtube.com/watch?v=A'), null);
-  assert.equal(app.localCalls.length, 0);
-  const denied = setup({ nativeStart, cloudPermission: false });
-  assert.equal((await denied.localMessage('START_LOCAL')).reason, 'permission');
-  assert.equal((await app.localMessage('START_LOCAL')).ollamaOnline, true);
-  assert.equal(launches, 0);
-});
-
-test('A new popup and duplicate clicks share one launch until the health check succeeds', async () => {
-  const calls = [];
-  let checks = 0;
-  const app = setup({
-    nativeStart: async (...args) => { calls.push(args); return { status: 'started' }; },
-    localHealth() {
-      if (++checks < 3) throw new Error('Starting');
-      return Response.json({ ollamaOnline: true, whisper: true, selectedModel: 'qwen' });
-    }
-  });
-  const first = app.localMessage('START_LOCAL');
-  const second = app.localMessage('START_LOCAL');
-  await settle();
-  const reopened = app.localMessage('LOCAL_STATUS');
-  app.fire(1000);
-  await settle();
-  app.fire(1000);
-  for (const response of await Promise.all([first, second, reopened])) {
-    assert.equal(response.ok, true);
-    assert.equal(response.selectedModel, 'qwen');
-  }
-  assert.deepEqual(calls, [['com.vietdub.launcher', 'start']]);
-  assert.equal(checks, 3);
-});
-
-test('Local startup reports missing registration and permits another attempt', async () => {
-  let calls = 0;
-  const app = setup({ offline: true, nativeStart() {
-    if (++calls === 1) throw new Error('Native host unavailable');
-    return { status: 'setup' };
-  } });
-  assert.equal((await app.localMessage('START_LOCAL')).reason, 'registration');
-  assert.equal((await app.localMessage('START_LOCAL')).reason, 'setup');
-  assert.equal(calls, 2);
-});
+require('./local-startup')({ setup, settle });
 
 test('Changing subtitle size updates both lines during playback', async () => {
   const app = setup();
@@ -1218,7 +1167,7 @@ test('popup debounces slider writes, switches voices, checks permissions and pic
     'geminiCaptionModel', 'geminiAudioModel', 'geminiAudioHint', 'forgetGemini', 'geminiStatus',
     'stopDub', 'shortcut', 'defaultSource', 'inputHint', 'inputOptions', 'localOptions', 'localConnection',
     'cloudOptions', 'apiCredentials', 'cloudNotice', 'cloudCaptionRow', 'actionMessage', 'modelManager', 'downloads',
-    'localModel', 'downloadModels', 'downloadStatus', 'modelCount', 'modelFolder',
+    'localModel', 'downloadModels', 'downloadStatus', 'modelCount', 'modelFolder', 'localSmartSync', 'localSyncRow',
     'localPermBanner', 'grantLocalPerm', 'checkLocal', 'startLocal', 'ollamaBadge', 'whisperBadge', 'whisperStatus', 'checkWhisper',
     'localStatus', 'baseRate', 'baseRateVal', 'maxAutoRate', 'maxAutoRateVal',
     'autoEnable', 'dataHint'
@@ -1231,6 +1180,7 @@ test('popup debounces slider writes, switches voices, checks permissions and pic
   const tabBtns = ['basic', 'ai', 'advanced'].map(tab => makeEl('tab_' + tab, { dataset: { tab } }));
   const segBtns = ['bilingual', 'vi', 'off'].map(value => makeEl('seg_' + value, { dataset: { value } }));
   const syncSets = [];
+  const modelRequests = [];
   const localSettings = {};
   const keyStore = {
     geminiKey: 'fake-popup-key',
@@ -1296,11 +1246,19 @@ test('popup debounces slider writes, switches voices, checks permissions and pic
     },
     runtime: { sendMessage: async msg => msg.type === 'LIST_CLOUD_MODELS'
       ? { ok: true, models: [{ id: msg.engine + '-first' }, { id: msg.engine + '-second' }] }
-      : { ok: true, ollamaOnline: true, ollama: true, whisper: true, selectedModel: 'qwen',
-          models: [{ id: 'qwen', label: 'Qwen3', installed: true }] } }
+      : { ok: true, ollamaOnline: true, ollama: true, whisper: true, selectedModel: 'translategemma:4b',
+          models: [{ id: 'qwen3:4b-instruct', label: 'Qwen3', installed: true },
+            { id: 'hf.co/tencent/Hy-MT2-1.8B-GGUF:Q4_K_M', label: 'Hy-MT2', installed: true },
+            { id: 'hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M', label: 'Hy-MT3', installed: true },
+            { id: 'translategemma:4b', label: 'TranslateGemma 4B', installed: true }] } }
   };
   const context = vm.createContext({
     document,
+    AbortSignal,
+    fetch: async (url, options) => {
+      modelRequests.push([url, JSON.parse(options.body)]);
+      return Response.json({});
+    },
     window: {
       addEventListener() {},
       confirm(prompt) { confirmations.push(prompt); return accepted; }
@@ -1312,7 +1270,7 @@ test('popup debounces slider writes, switches voices, checks permissions and pic
     setInterval: () => 0,
     clearInterval: () => {}
   });
-  for (const file of ['gemini-key.js', 'gemini-tts.js', 'gemini-voice-picker.js', 'popup.js']) {
+  for (const file of ['gemini-key.js', 'gemini-tts.js', 'gemini-voice-picker.js', 'local-errors.js', 'popup-local.js', 'popup.js']) {
     vm.runInContext(readFileSync(join(__dirname, '..', file), 'utf8'), context, { filename: file });
   }
   await settle();
@@ -1349,24 +1307,38 @@ test('popup debounces slider writes, switches voices, checks permissions and pic
   const send = chrome.runtime.sendMessage;
   chrome.runtime.sendMessage = async msg => {
     localMessages.push(msg.type);
-    if (localMessages.length === 1) return { ok: false };
+    if (localMessages.length === 1) return { ok: false, reason: 'registration' };
     return send(msg);
   };
   sourceBtns[1].dispatch('click');
   await settle();
   const startLocal = elements.get('startLocal');
   assert.equal(startLocal.hidden, false);
-  assert.deepEqual(localMessages, ['LOCAL_STATUS']);
+  assert.deepEqual(localMessages, ['START_LOCAL']);
+  assert.match(elements.get('localStatus').textContent, /Setup-VietDub-AI.cmd/);
+  assert.deepEqual(modelRequests, []);
   startLocal.dispatch('click');
   assert.equal(startLocal.disabled, true);
   await settle();
   assert.equal(startLocal.hidden, true);
-  assert.deepEqual(localMessages, ['LOCAL_STATUS', 'START_LOCAL']);
+  assert.deepEqual(localMessages, ['START_LOCAL', 'START_LOCAL']);
   assert.equal(elements.get('whisperStatus').hidden, true);
-  assert.equal(elements.get('localModel').value, 'qwen');
-  assert.match(main.textContent, /Qwen3/);
+  assert.equal(elements.get('localModel').value, 'translategemma:4b');
+  assert.deepEqual(elements.get('localModel').options.map(option => option.text),
+    ['Hy-MT2', 'Hy-MT3', 'TranslateGemma 4B']);
+  assert.match(main.textContent, /TranslateGemma/);
   assert.equal(sentTabMessages.some(m => m.type.startsWith('START_')), false);
   assert.equal(syncSets.length, 1);
+  assert.deepEqual(modelRequests, [['http://127.0.0.1:8765/warm', { model: 'translategemma:4b' }]]);
+  const sync = elements.get('localSmartSync');
+  assert.equal(sync.checked, true);
+  sync.checked = false;
+  sync.dispatch('change');
+  assert.equal(syncSets.at(-1).localSmartSync, false);
+  lastStatusCb({ ok: true, videoId: 'A', enabled: true, translationEngine: 'ollama',
+    localPlayback: { waiting: true, bufferedSeconds: 2.8 } });
+  assert.match(elements.get('statusTitle').textContent, /Buffering/);
+  assert.match(elements.get('statusMeta').textContent, /2\.8 s ahead/);
   sourceBtns[2].dispatch('click');
   lastStatusCb({
     ok: true, videoId: 'A', enabled: true, geminiMode: 'captions',
@@ -1469,6 +1441,7 @@ test('popup debounces slider writes, switches voices, checks permissions and pic
   input.dispatch('change');
   await settle();
   assert.equal(elements.get('whisperStatus').hidden, false);
+  assert.equal(elements.get('localSyncRow').hidden, true);
   main.dispatch('click');
   await settle();
   assert.equal(sentTabMessages.filter(m => m.type === 'START_WHISPER').length, 1);

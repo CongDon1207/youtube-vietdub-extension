@@ -53,6 +53,7 @@
         "https://www.youtube.com/*"
       ],
       "js": [
+        "local-playback.js",
         "content.js"
       ],
       "css": [

@@ -3,6 +3,10 @@ setlocal
 set "PSModulePath="
 set "ps=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if "%~1"=="" goto manual
+if /i "%~1"=="/prepare" (
+    "%ps%" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0local-ai\Start-VietDub.ps1" -Full -PrepareOnly
+    exit /b
+)
 if /i "%~1"=="/register" (
     "%ps%" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0local-ai\ChromeHost.ps1" -Register
     exit /b

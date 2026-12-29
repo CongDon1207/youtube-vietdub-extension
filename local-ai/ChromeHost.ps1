@@ -50,19 +50,43 @@ if ($Origin -cne $allowed) { exit 1 }
 try {
     $reader = [IO.BinaryReader]::new([Console]::OpenStandardInput())
     $size = $reader.ReadUInt32()
-    if ($size -ne 7 -or [Text.Encoding]::UTF8.GetString($reader.ReadBytes(7)) -cne '"start"') {
+    if ($size -eq 0 -or $size -gt 64) {
         Send-VietDubReply 'invalid'
         return
     }
-    if (!(Test-Path -LiteralPath (Join-Path $homeDir 'venv\Scripts\python.exe'))) {
+    # Accept only the single start action, with optional JSON whitespace.
+    $payload = $reader.ReadBytes($size)
+    if ($payload.Length -ne $size -or
+        [Text.Encoding]::UTF8.GetString($payload) -cnotmatch '\A\s*\{\s*"action"\s*:\s*"start"\s*\}\s*\z') {
+        Send-VietDubReply 'invalid'
+        return
+    }
+    $marker = Join-Path $homeDir 'prepared.txt'
+    $requirements = Join-Path $PSScriptRoot 'requirements.txt'
+    $ollama = Join-Path $homeDir 'ollama\ollama.exe'
+    if (!(Test-Path -LiteralPath (Join-Path $homeDir 'venv\Scripts\python.exe')) -or
+        !(Test-Path -LiteralPath $marker) -or
+        (Get-Content -LiteralPath $marker -Raw).Trim() -ne (Get-FileHash -LiteralPath $requirements).Hash -or
+        (!(Test-Path -LiteralPath $ollama) -and !(Get-Command ollama.exe -CommandType Application -ErrorAction SilentlyContinue))) {
         Send-VietDubReply 'setup'
         return
+    }
+    foreach ($file in 'model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt') {
+        $model = Get-Item -LiteralPath (Join-Path $homeDir "base.en\$file") -ErrorAction SilentlyContinue
+        if (!$model.Length) {
+            Send-VietDubReply 'setup'
+            return
+        }
     }
     # Never accept paths, command lines, or arguments from the browser.
     $script = Join-Path $PSScriptRoot 'Start-VietDub.ps1'
     $argsList = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
-                  '-File', ('"' + $script + '"'), '-Full')
-    Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $argsList -WindowStyle Hidden
+                  '-File', ('"' + $script + '"'), '-Automatic')
+    $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $argsList -WindowStyle Hidden -PassThru
+    if ($process.WaitForExit(1000) -and $process.ExitCode -ne 0) {
+        Send-VietDubReply 'failed'
+        return
+    }
     Send-VietDubReply 'started'
 } catch {
     Send-VietDubReply 'failed'

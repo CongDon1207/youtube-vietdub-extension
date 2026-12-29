@@ -17,6 +17,7 @@
     maxAutoRate: 1.65,
     subtitleMode: 'bilingual',
     subtitleFontSize: 20,
+    localSmartSync: true,
     autoEnable: false
   };
 
@@ -63,6 +64,7 @@
 
   // Translation state
   const translatingChunks = new Set();
+  let localBuffer = null;
   const translationError = 'Không dịch được một số đoạn. VietDub sẽ tự thử lại khi phát.';
   let retryTranslationAt = 0;
 
@@ -460,11 +462,8 @@
   // Progressive Translation
   // =========================================================================
 
-  function translationBatchSize(urgent) {
-    if (cloudMode === 'captions') return 8;
-    // Minimize time to first speech on smaller local GPUs.
-    if (translationEngine() === 'ollama') return urgent ? 2 : 4;
-    return 12;
+  function translationBatchSize() {
+    return cloudMode === 'captions' ? 8 : 12;
   }
 
   function requestTranslation(texts, context) {
@@ -495,15 +494,17 @@
     const texts = indicesToTranslate.map((i) => cues[i].en);
     const first = indicesToTranslate[0];
     const last = indicesToTranslate[indicesToTranslate.length - 1];
+    const buffer = localBuffer;
+    const started = buffer && performance.now();
     const res = await requestTranslation(texts, {
       before: cues.slice(Math.max(0, first - 2), first).map(c => c.en),
       after: cues.slice(last + 1, last + 3).map(c => c.en)
     });
 
-    if (token !== sessionToken) return;
+    if (token !== sessionToken || buffer !== localBuffer) return;
 
     const translations = res?.ok && Array.isArray(res.translations) ? res.translations : [];
-    if (cloudMode && translations.length !== texts.length) {
+    if (res?.reason || (cloudMode && translations.length !== texts.length)) {
       // No automatic retries or provider changes on a metered API.
       return stopWithError(res?.error || 'Incomplete caption translation.');
     }
@@ -524,6 +525,11 @@
     if (failed) {
       if (!retryTranslationAt) showToast(translationError, 4500, true);
       retryTranslationAt = Date.now() + 5000;
+      if (buffer) onSyncTick();
+    } else if (buffer) {
+      buffer.translated(first, texts.length, started, res);
+      // Recheck the playhead before speaking or requesting another line.
+      onSyncTick();
     }
   }
 
@@ -603,9 +609,9 @@
     const active = findCueIndexAtTime(now);
     const startIdx = active >= 0 ? active : cues.findIndex(c => c.start > now);
 
-    if (!isAlreadyVi && startIdx >= 0 && !cues[startIdx].translated) {
+    if (!localBuffer && !isAlreadyVi && startIdx >= 0 && !cues[startIdx].translated) {
       showToast(playerGoogle ? 'Google Dịch · Đang dịch phụ đề…' : 'Đang dịch sang Tiếng Việt...', 3000);
-      await translateRange(startIdx, translationBatchSize(true), token);
+      await translateRange(startIdx, translationBatchSize(), token);
       if (token !== sessionToken) return false;
     }
 
@@ -760,11 +766,18 @@
     if (!cue || !cue.translated || !cue.vi) return;
     if (ttsPrefetchCache.has(cueIndex)) return;
 
+    const buffer = localBuffer;
+    const started = buffer && performance.now();
     const promise = sendBackgroundMessage(geminiVoice
       ? { type: 'FETCH_GEMINI_TTS', text: cue.vi, voice: geminiVoice }
       : { type: 'FETCH_TTS', text: cue.vi, lang: 'vi' });
 
     ttsPrefetchCache.set(cueIndex, promise);
+    if (buffer) promise.then(response => {
+      if (buffer === localBuffer && response?.ok && ttsPrefetchCache.get(cueIndex) === promise) {
+        buffer.speechReady(cueIndex, started);
+      }
+    });
     if (geminiVoice) {
       pendingGeminiAudio = { index: cueIndex, promise };
       promise.then(response => {
@@ -966,7 +979,9 @@
         return done(false);
       }
 
-      el.play().catch((err) => {
+      el.play().then(() => {
+        if (runId === speakRunId) localBuffer?.playing(cue.id);
+      }).catch((err) => {
         if (err?.name === 'NotAllowedError') {
           warnAboutVoice('Nhấp vào trang YouTube để trình duyệt cho phép phát giọng đọc.');
         }
@@ -990,6 +1005,7 @@
     if (runId !== speakRunId || !settings.enabled || !videoEl || cue !== cues[cueIndex]) return;
     if (geminiVoice && (ttsWarning || getVideoIdFromUrl() !== currentVideoId)) return;
     if (videoEl.seeking || isAdShowing() || findCueIndexAtTime(videoEl.currentTime) !== cueIndex) return;
+    if (localBuffer && getVideoIdFromUrl() !== currentVideoId) return;
     if (videoEl.paused || buffering) {
       // No audio has started yet. Reuse the downloaded chunks on the next play.
       lastTriggeredCueIndex = -1;
@@ -1061,7 +1077,7 @@
   // Playback Sync Loop
   // =========================================================================
 
-  function findCueIndexAtTime(timeSec) {
+  function findCueIndexAtTime(timeSec, includeNext = false) {
     if (!cues.length) return -1;
     // Binary search for cue covering timeSec
     let lo = 0;
@@ -1081,7 +1097,7 @@
     if (candidate >= 0 && timeSec <= cues[candidate].end + 0.25) {
       return candidate;
     }
-    return -1;
+    return includeNext ? candidate + 1 : -1;
   }
 
   function renderSubtitleOverlay(cue) {
@@ -1140,6 +1156,7 @@
     if (showing === adSuspended) return showing;
     adSuspended = showing;
     if (showing) {
+      localBuffer?.release(null);
       cancelGeminiAudio();
       if (live) {
         releaseCapture();
@@ -1186,20 +1203,30 @@
       retryTranslationAt = 0;
     }
 
-    if (idx < 0) {
-      renderSubtitleOverlay(null);
-      return;
+    if (localBuffer && (localBuffer.seeking || videoEl.seeking || getVideoIdFromUrl() !== currentVideoId)) return;
+    renderSubtitleOverlay(cues[idx] || null);
+    if (localBuffer) {
+      const first = idx < 0 ? findCueIndexAtTime(now, true) : idx;
+      const work = localBuffer.next(cues, first, now);
+      // Silence before the next missing line needs no translation.
+      const ahead = work ? cues[work.first].start - now : Infinity;
+      if (!buffering || localBuffer.stats.waiting) {
+        localBuffer.sync(videoEl, ahead, settings.localSmartSync && !retryTranslationAt && !buffering);
+      }
+      if (localBuffer.stats.waiting && usesGoogleVoice()) prefetchAudio(idx);
+      if (work && !retryTranslationAt) translateRange(work.first, work.count, sessionToken);
     }
-
-    const cue = cues[idx];
-    renderSubtitleOverlay(cue);
-
-    if (!live && !retryTranslationAt) {
+    if (idx >= 0) syncCurrentCue(idx, now);
+    if (!localBuffer && idx >= 0 && !live && !retryTranslationAt) {
       const missing = cues.slice(idx, idx + 3).findIndex(c => !c.translated);
-      if (missing >= 0) translateRange(idx + missing, translationBatchSize(missing === 0), sessionToken);
+      if (missing >= 0) translateRange(idx + missing, translationBatchSize(), sessionToken);
     }
+  }
 
+  function syncCurrentCue(idx, now) {
+    const cue = cues[idx];
     if (!cue.translated || videoEl.paused || videoEl.seeking || buffering) return;
+    if (localBuffer && usesGoogleVoice() && activeCueIndex === idx) prefetchAudio(idx + 1);
 
     // Trigger voiceover for new cue
     if (idx !== lastTriggeredCueIndex) {
@@ -1334,7 +1361,7 @@
         if (state !== live) return;
         translated = translation.translations?.[0];
         if (!translation.ok || !translated) {
-          return liveError(state, 'Không dịch được lời thoại. Kiểm tra nguồn dịch đã chọn.');
+          return liveError(state, translation.error || 'Không dịch được lời thoại. Kiểm tra nguồn dịch đã chọn.');
         }
       }
       const vi = cleanDialogue(translated || '');
@@ -1457,6 +1484,9 @@
     clearTimeout(enableTimer);
     enableTimer = null;
     sessionToken++;
+    const previousBuffer = localBuffer;
+    if (localBuffer) ttsPrefetchCache.clear();
+    localBuffer = null;
     translatingChunks.clear();
     retryTranslationAt = 0;
     ttsWarning = '';
@@ -1477,6 +1507,9 @@
     setNativeCaptionVisibility(false);
     renderSubtitleOverlay(null);
     lastTriggeredCueIndex = -1;
+    if (previousBuffer && getVideoIdFromUrl() === currentVideoId && !isAdShowing()) {
+      previousBuffer.release(videoEl);
+    }
   }
 
   async function enableDubbing() {
@@ -1494,6 +1527,7 @@
     updatePlayerButtonUI();
 
     const token = ++sessionToken;
+    localBuffer = !cloudMode && translationEngine() === 'ollama' ? new LocalCaptionBuffer() : null;
     lastTriggeredCueIndex = -1;
     watchAds();
     if (isAdShowing()) {
@@ -1516,6 +1550,8 @@
         ? 'Đã bật thuyết minh bằng Google Dịch' : 'Đã bật thuyết minh Tiếng Việt', 2000);
     }
 
+    if (sourceLang.startsWith('vi')) localBuffer = null;
+    localBuffer?.captionsReady();
     applyDucking(false);
     startScheduler();
     onSyncTick();
@@ -1568,9 +1604,16 @@
     }
   }
 
-  function onVideoSeek() {
+  function onVideoSeek(event) {
     if (!settings.enabled || syncAdState()) return;
     cancelGeminiAudio();
+    if (localBuffer && cues.length) {
+      localBuffer = new LocalCaptionBuffer(localBuffer);
+      localBuffer.seeking = event.type === 'seeking';
+      translatingChunks.clear();
+      retryTranslationAt = 0;
+      ttsPrefetchCache.clear();
+    }
     if (live) {
       releaseCapture();
       live = { context: [] };
@@ -1862,6 +1905,7 @@
         isLoadingSubs,
         cueCount: cues.length,
         translatedCount: cues.filter((c) => c.translated).length,
+        localPlayback: localBuffer ? { ...localBuffer.stats } : null,
         sourceLang,
         retryingTranslation: Boolean(retryTranslationAt),
         loadError: loadError || (retryTranslationAt ? translationError : '')

@@ -1,6 +1,8 @@
 // YouTube VietDub — Background Service Worker
 // Handles batch Google Translation and Google TTS MP3 fetching with in-memory LRU caching.
 importScripts('gemini-tts.js');
+importScripts('local-errors.js');
+importScripts('local-service.js');
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
 const DEFAULT_SETTINGS = {
@@ -14,6 +16,7 @@ const DEFAULT_SETTINGS = {
   maxAutoRate: 1.65,         // Max adaptive rate to keep up with video
   subtitleMode: 'bilingual', // 'bilingual' | 'vi' | 'off'
   subtitleFontSize: 20,      // px
+  localSmartSync: true,
   autoEnable: false          // Automatically enable when opening English YouTube videos
 };
 
@@ -267,43 +270,6 @@ async function fetchGoogleTts(text, lang = 'vi') {
   ttsQueue = task.catch(() => {});
   ttsInFlight.set(cacheKey, task);
   return task;
-}
-
-async function localRequest(path, body) {
-  const audio = path === 'listen';
-  const res = await fetch('http://127.0.0.1:8765/' + path, {
-    method: 'POST', redirect: 'error', credentials: 'omit',
-    headers: { 'X-VietDub': '1', 'Content-Type': audio ? 'audio/webm' : 'application/json' },
-    body: audio ? Uint8Array.from(atob(body), c => c.charCodeAt(0)) : JSON.stringify(body),
-    signal: AbortSignal.timeout(path === 'health' ? 4000 : 27000)
-  });
-  if (!res.ok) throw new Error('VietDub AI HTTP ' + res.status);
-  return res.json();
-}
-
-let localStartup = null;
-
-async function startLocalService() {
-  const allowed = await chrome.permissions.contains({ origins: ['http://127.0.0.1/*'] });
-  if (!allowed) return { ok: false, reason: 'permission' };
-  const check = () => localRequest('health', {}).catch(() => null);
-  const existing = await check();
-  if (existing) return { ...existing, ok: true };
-
-  let reply;
-  try {
-    reply = await chrome.runtime.sendNativeMessage('com.vietdub.launcher', 'start');
-  } catch {
-    return { ok: false, reason: 'registration' };
-  }
-  if (reply?.status !== 'started') return { ok: false, reason: reply?.status || 'failed' };
-  const deadline = Date.now() + 45000;
-  do {
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    const status = await check();
-    if (status?.ollamaOnline) return { ...status, ok: true };
-  } while (Date.now() < deadline);
-  return { ok: false, reason: 'timeout' };
 }
 
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -560,8 +526,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === 'START_LOCAL' || (localStartup && message.type === 'LOCAL_STATUS')) {
     if (_sender.url !== chrome.runtime.getURL('popup.html')) return false;
     // Keep one launch in the worker even if the popup closes before startup finishes.
-    localStartup ??= startLocalService().finally(() => { localStartup = null; });
-    localStartup.then(sendResponse, () => sendResponse({ ok: false, reason: 'failed' }));
+    ensureLocalService().then(sendResponse);
     return true;
   }
 
@@ -598,12 +563,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   // Local modes never fall back to a remote service on failure.
   let local;
   if (message.type === 'LOCAL_STATUS') local = localRequest('health', {});
-  if (message.type === 'TRANSCRIBE') local = localRequest('listen', message.audio);
+  if (message.type === 'TRANSCRIBE') local = runLocalTask('listen', message.audio);
   if (message.type === 'TRANSLATE_BATCH' && message.engine === 'ollama') {
-    local = localRequest('translate', { lines: message.texts, context: message.context });
+    local = runLocalTask('translate', { lines: message.texts, context: message.context });
   }
   if (local) {
-    local.then(result => sendResponse({ ...result, ok: true }))
+    local.then(result => sendResponse({ ok: true, ...result }))
       .catch(() => sendResponse({ ok: false, error: 'Kiểm tra VietDub AI trên máy và mô hình đã chọn.' }));
     return true;
   }

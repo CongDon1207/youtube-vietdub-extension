@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = {
   maxAutoRate: 1.65,
   subtitleMode: 'bilingual',
   subtitleFontSize: 20,
+  localSmartSync: true,
   autoEnable: false
 };
 
@@ -219,7 +220,7 @@ function chooseSource(next, mode = 'captions') {
   inputMode.value = mode;
   byId('actionMessage').textContent = '';
   updateCloudControls();
-  if (next === 'ollama' || (next === 'google' && mode === 'audio')) checkLocal(null, true);
+  if (next === 'ollama' || (next === 'google' && mode === 'audio')) checkLocal(null, true, true);
 }
 
 function updateTranslation() {
@@ -236,6 +237,7 @@ function updateTranslation() {
     button.disabled = starting;
   }
   byId('localOptions').hidden = !local;
+  byId('localSyncRow').hidden = audio;
   byId('cloudOptions').hidden = !cloud;
   byId('cloudNotice').hidden = !cloud;
   const configuring = cloud ? !hasCloudPerm || !hasCloudKey : local && !localInfo?.ollamaOnline;
@@ -303,175 +305,6 @@ function uiError(error) {
     'This provider supports captions only.': 'Nhà cung cấp này chỉ hỗ trợ phụ đề.'
   }[reason];
   return translated || text.replace('Request failed (HTTP', 'Yêu cầu thất bại (HTTP').replace(/\bmodel\b/g, 'mô hình');
-}
-
-const localModel = document.getElementById('localModel');
-const modelManager = document.getElementById('modelManager');
-const modelList = document.getElementById('modelList');
-const downloadButton = document.getElementById('downloadModels');
-const downloadStatus = document.getElementById('downloadStatus');
-let modelTimer;
-let modelAction = false;
-let downloading = false;
-
-function gbLabel(gb) {
-  return gb.toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' GB';
-}
-
-function checkedModels() {
-  return Array.from(modelList.querySelectorAll('input:checked:not(:disabled)'));
-}
-
-function updateDownloadButton() {
-  const checked = checkedModels();
-  const gb = checked.reduce((total, box) => total + Number(box.dataset.gb), 0);
-  downloadButton.disabled = modelAction || downloading || !checked.length;
-  downloadButton.textContent = downloading ? 'Đang tải…' : checked.length
-    ? `Tải ${checked.length} mô hình · khoảng ${gbLabel(gb)}` : 'Tải mô hình đã chọn';
-}
-
-function renderModels(status) {
-  clearTimeout(modelTimer);
-  localInfo = status;
-  modelManager.hidden = !status?.ollamaOnline || !Array.isArray(status.models);
-  if (modelManager.hidden) return;
-  document.getElementById('modelFolder').title = status.modelDirectory;
-  const checked = new Set(checkedModels().map(box => box.value));
-  const installed = status.models.filter(m => m.installed);
-  downloading = status.models.some(m => m.job && m.job !== 'Failed');
-  localModel.replaceChildren();
-  byId('modelCount').textContent = downloading ? '· Đang tải' : '· ' + installed.length + ' đã cài';
-  if (!installed.length || downloading) byId('downloads').open = true;
-  if (!installed.some(m => m.id === pendingModel)) pendingModel = '';
-  if (!installed.length) {
-    localModel.add(new Option('Tải mô hình bên dưới', ''));
-    localModel.options[0].disabled = true;
-  }
-  for (const model of installed) localModel.add(new Option(model.label, model.id));
-  localModel.value = pendingModel || status.selectedModel || installed[0]?.id || '';
-  localModel.disabled = !installed.length || modelAction;
-  modelList.replaceChildren();
-  for (const model of status.models) {
-    const row = document.createElement('label');
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.value = model.id;
-    box.dataset.gb = model.gb;
-    box.disabled = downloading || model.installed || modelAction;
-    box.checked = !box.disabled && checked.has(model.id);
-    const detail = document.createElement('small');
-    detail.textContent = model.installed ? 'Đã cài' : ({ Queued: 'Đang chờ', Failed: 'Tải lỗi', Downloading: 'Đang tải' })[model.job] || model.job || gbLabel(model.gb);
-    detail.dataset.state = model.installed ? 'ready' : model.job === 'Failed' ? 'failed' : '';
-    row.append(box, model.label, detail);
-    modelList.append(row);
-  }
-  updateDownloadButton();
-  const failed = status.models.some(m => !m.installed && m.job === 'Failed');
-  downloadStatus.textContent = downloading ? 'Có thể đóng cửa sổ này. Hãy để VietDub AI tiếp tục chạy.'
-    : failed ? 'Kiểm tra mạng và dung lượng trống. Chọn mô hình bị lỗi để tải lại.' : '';
-  if (downloading) modelTimer = setTimeout(() => checkLocal(null, true), 1500);
-}
-
-async function modelCommand(action, body) {
-  if (modelAction || localBusy || !hasLocalPerm) return;
-  modelAction = true;
-  clearTimeout(modelTimer);
-  localModel.disabled = downloadButton.disabled = true;
-  let error = '';
-  try {
-    // Only the popup can issue management actions. No content script message routes here.
-    const response = await fetch('http://127.0.0.1:8765/' + action, {
-      method: 'POST', redirect: 'error', credentials: 'omit', keepalive: true,
-      headers: { 'X-VietDub': '1', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(5000)
-    });
-    if (!response.ok) throw new Error();
-    if (action === 'select') pendingModel = '';
-  } catch {
-    error = 'Không cập nhật được mô hình. Kiểm tra VietDub AI rồi thử lại.';
-  } finally {
-    modelAction = false;
-    await checkLocal(null, true);
-  }
-  if (error) els.localStatus.textContent = error;
-  return !error;
-}
-
-function setServiceBadges(status) {
-  renderModels(status);
-  if (!status) {
-    els.ollamaBadge.dataset.state = 'unknown';
-    els.ollamaBadge.textContent = 'Ollama';
-    els.whisperBadge.dataset.state = 'unknown';
-    els.whisperBadge.textContent = 'Whisper';
-    return;
-  }
-  const online = status.ollamaOnline ?? status.ollama;
-  els.ollamaBadge.dataset.state = online ? 'ready' : 'missing';
-  els.ollamaBadge.textContent = online ? 'Ollama đã kết nối' : 'Ollama chưa kết nối';
-  els.whisperBadge.dataset.state = status.whisper ? 'ready' : 'missing';
-  els.whisperBadge.textContent = status.whisper ? 'Whisper sẵn sàng' : 'Whisper chưa sẵn sàng';
-}
-
-async function checkLocal(required, silent = false, launch = false) {
-  if (localBusy || modelAction) return false;
-  if (silent && !hasLocalPerm) return false;
-  localBusy = true;
-  els.checkLocal.disabled = byId('checkWhisper').disabled = els.startLocal.disabled = true;
-  if (launch) els.startLocal.textContent = 'Đang khởi động…';
-  if (!modelManager.hidden) {
-    localModel.disabled = true;
-    downloadButton.disabled = true;
-  }
-  if (!silent) {
-    updateTranslation();
-    els.localStatus.textContent = launch ? 'Đang đợi dịch vụ trên máy phản hồi…' : 'Đang kiểm tra VietDub AI…';
-  }
-  try {
-    const allowed = silent ? await hasOriginPermission(localOrigins) : await ensureOriginPermission(localOrigins);
-    hasLocalPerm = allowed;
-    els.localPermBanner.hidden = allowed;
-    if (!allowed) {
-      els.startLocal.hidden = true;
-      els.localStatus.textContent = 'Cần quyền kết nối 127.0.0.1 để dùng AI cục bộ.';
-      setServiceBadges(null);
-      return false;
-    }
-    const status = await chrome.runtime.sendMessage({ type: launch ? 'START_LOCAL' : 'LOCAL_STATUS' });
-    if (!status?.ok) {
-      setServiceBadges({ ollama: false, whisper: false });
-      els.startLocal.hidden = !hasLocalPerm;
-      const errors = {
-        registration: 'Chưa kết nối được với trình khởi động. Mở PowerShell trong thư mục tiện ích và chạy .\\VietDub-AI.cmd /register một lần.',
-        permission: 'Hãy cấp quyền kết nối với máy này.',
-        setup: 'Lần đầu, hãy mở VietDub-AI.cmd trong thư mục tiện ích để cài đặt.',
-        timeout: 'Chưa kết nối được sau 45 giây. Kiểm tra lại hoặc mở VietDub-AI.cmd để xem lỗi.',
-        failed: 'Không khởi động được. Mở VietDub-AI.cmd để xem lỗi.'
-      };
-      els.localStatus.textContent = errors[status?.reason] || 'Khởi động dịch vụ trên máy để sử dụng AI cục bộ.';
-      return false;
-    }
-    els.startLocal.hidden = true;
-    setServiceBadges(status);
-    els.localStatus.textContent = !status.models ? 'Mở lại VietDub-AI.cmd để quản lý mô hình.'
-      : !status.ollamaOnline && source === 'ollama' ? 'Khởi động lại VietDub-AI.cmd rồi kiểm tra kết nối.' : '';
-    if (required && !status[required]) {
-      els.localStatus.textContent = required === 'whisper'
-        ? 'Whisper chưa sẵn sàng. Mở VietDub-AI.cmd rồi kiểm tra lại.'
-        : 'Mở VietDub-AI.cmd rồi chọn một mô hình đã cài.';
-    }
-    return Boolean(required ? status[required] : (status.ollama || status.whisper));
-  } catch (_e) {
-    setServiceBadges({ ollama: false, whisper: false });
-    els.startLocal.hidden = !hasLocalPerm;
-    els.localStatus.textContent = 'Không kết nối được với tiện ích. Hãy tải lại VietDub trong Chrome.';
-    return false;
-  } finally {
-    localBusy = false;
-    els.checkLocal.disabled = byId('checkWhisper').disabled = els.startLocal.disabled = false;
-    els.startLocal.textContent = 'Khởi động VietDub AI';
-    updateTranslation();
-  }
 }
 
 function chooseDefaultGeminiModel(options, savedId) {
@@ -683,7 +516,7 @@ async function startTranslation() {
     if (local || mode === 'audio') {
       const ok = local && model !== localInfo?.selectedModel
         ? await modelCommand('select', { model })
-        : await checkLocal(local ? 'ollama' : 'whisper');
+        : await checkLocal(local ? 'ollama' : 'whisper', false, true);
       if (!ok || (local && localInfo?.selectedModel !== model) || (mode === 'audio' && !localInfo?.whisper)) {
         message.textContent = 'Kiểm tra VietDub AI và mô hình đã chọn.';
         return;
@@ -752,6 +585,12 @@ function renderStatus(status) {
   } else if (running && currentSettings.ttsEngine === 'gemini' && !status.geminiVoice) {
     title = 'Gemini TTS is off';
     meta = 'Choose a voice in the voice tab to enable narration for this video.';
+  } else if (activeSource === 'ollama' && status.localPlayback) {
+    meta += ' · ' + status.localPlayback.bufferedSeconds + ' s ahead';
+    if (status.localPlayback.waiting) {
+      state = 'loading';
+      title = 'Buffering local captions…';
+    }
   }
   els.statusCard.dataset.state = state;
   if (els.statusTitle.textContent !== title) els.statusTitle.textContent = title;
@@ -780,7 +619,7 @@ function bindEvents() {
   for (const btn of els.tabBtns) {
     btn.addEventListener('click', () => {
       switchTab(btn.dataset.tab);
-      if (btn.dataset.tab === 'basic' && source === 'ollama') checkLocal(null, true);
+      if (btn.dataset.tab === 'basic' && source === 'ollama') checkLocal(null, true, true);
     });
   }
 
@@ -831,7 +670,7 @@ function bindEvents() {
   els.grantLocalPerm.addEventListener('click', async () => {
     await ensureOriginPermission(localOrigins);
     await refreshPermissionBanners();
-    await checkLocal(null, true);
+    await checkLocal(null, true, true);
   });
 
   els.refreshGemini.addEventListener('click', loadCloudModels);
@@ -873,9 +712,9 @@ function bindEvents() {
   }
   els.forgetGemini.addEventListener('click', () => forgetProviderKey(selectedProvider, els.geminiStatus));
 
-  els.checkLocal.addEventListener('click', () => checkLocal());
+  els.checkLocal.addEventListener('click', () => checkLocal(null, false, true));
   els.startLocal.addEventListener('click', () => checkLocal(null, false, true));
-  byId('checkWhisper').addEventListener('click', () => checkLocal('whisper'));
+  byId('checkWhisper').addEventListener('click', () => checkLocal('whisper', false, true));
   modelList?.addEventListener('change', updateDownloadButton);
   downloadButton?.addEventListener('click', () => {
     const models = checkedModels().map(box => box.value);
@@ -883,7 +722,11 @@ function bindEvents() {
   });
   localModel.addEventListener('change', () => {
     pendingModel = localModel.value;
+    warmLocalModel();
     updateTranslation();
+  });
+  byId('localSmartSync').addEventListener('change', event => {
+    saveSetting({ localSmartSync: event.target.checked });
   });
 
   els.voiceVolume.addEventListener('input', () => {
@@ -971,6 +814,7 @@ function init() {
     els.maxAutoRate.value = String(currentSettings.maxAutoRate);
     els.subtitleFontSize.value = String(currentSettings.subtitleFontSize);
     els.autoEnable.checked = Boolean(currentSettings.autoEnable);
+    byId('localSmartSync').checked = Boolean(currentSettings.localSmartSync);
 
     updateSliderLabels();
     updateSubtitleModeUI();

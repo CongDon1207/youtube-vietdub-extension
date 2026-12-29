@@ -35,17 +35,29 @@ Choosing **Gemini TTS** pauses narration until you enable it for the current vid
 
 **Turn off**, stopping dubbing or leaving the video clears the active Gemini voice. Select **Google TTS** to resume Google narration. If speech fails, captions continue without switching providers.
 
-## Ví dụ 2 — Dùng Qwen3 trên máy Windows x64
+## Example 2 — TranslateGemma 4B on Windows x64
 
-1. Chạy `VietDub-AI.cmd` để chuẩn bị Ollama và Whisper. Giữ cửa sổ dịch vụ mở trong lúc cài đặt hoặc sử dụng thủ công.
+1. Double-click `Setup-VietDub-AI.cmd` in the unpacked extension folder. Wait for setup to finish. It prepares Python, Whisper and Ollama, downloading missing components, and registers the Chrome launcher for your Windows account.
 2. Trong tab **Dịch**, chọn **AI trên máy** và cấp quyền kết nối tới `127.0.0.1`.
-3. Mở phần quản lý model, chọn **Qwen3 4B Instruct** (khoảng 2,5 GB) rồi tải xuống. Bỏ qua bước này nếu model đã có. Khi cập nhật tiện ích, giữ lại thư mục `models/`.
-4. Chọn Qwen3, chọn **Phụ đề YouTube** và bật dịch. Chọn âm thanh tiếng Anh để dùng Whisper nhận dạng lời nói.
+3. Download **TranslateGemma 4B** (about 3.3 GB) in the model manager if needed. Keep the `models/` folder when updating VietDub.
+4. Select TranslateGemma 4B and start translation with YouTube captions. Choose English audio to use Whisper for speech recognition.
 
 Văn bản được dịch trên máy. Nếu chọn Google TTS, nội dung bản dịch sẽ được gửi đến Google để tạo giọng đọc.
 
-### Khởi động từ popup
+### Starting local AI on demand
 
-Mở PowerShell tại thư mục tiện ích và chạy `.\VietDub-AI.cmd /register` một lần. Chạy lại lệnh này nếu chuyển thư mục. Thao tác đăng ký [Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) cho tiện ích trên tài khoản Windows hiện tại.
+Chrome requires a registered [Native Messaging host](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) to launch programs. Run setup once per Windows account and repeat it if you move the extension folder. After updating, reload VietDub at `chrome://extensions/` and refresh YouTube.
 
-Khi dịch vụ chưa chạy, nhấn nút khởi động trong mục AI trên máy. Đóng popup hoặc dừng đọc không tắt dịch vụ. Để tắt, chạy `.\VietDub-AI.cmd /stop`.
+With loopback access granted, selecting local AI or Whisper starts the service if needed. Local playback, including Alt + V, can also start it. VietDub reuses a running service and waits up to 45 seconds for startup. Automatic startup uses the prepared components. Download translation models separately in the popup.
+
+Closing the popup or stopping narration leaves the service running. For manual operation or troubleshooting, open `VietDub-AI.cmd`. The existing `/register` and `/stop` commands remain available.
+
+### Local caption performance
+
+Selecting local AI in the popup preloads the chosen model. TranslateGemma 4B uses a 2,048-token context. Hy-MT2 and Hy-MT3 1.8B Q4 use 4,096 tokens. The service keeps up to 1,024 successful translation requests in memory for replay, keyed by model and text. Stopping the service clears the cache.
+
+VietDub requests the first line on its own and translates captions starting within the next 25 seconds of video. **Smart sync** is on by default for local captions. Once captions load, it waits for 6 seconds of coverage and refills if the next untranslated line is less than 2 seconds away. Silent gaps count toward coverage. The popup shows how far the translated captions extend. Seeking prioritizes the new position.
+
+Press Play to skip a wait. VietDub only resumes playback it paused itself and releases the pause after 15 seconds or a translation error. Turn off **Smart sync** to keep playing while translation catches up. The buffer measures captions, so voice generation or network delays can still affect narration.
+
+After updating, stop the old service once with `VietDub-AI.cmd /stop`. Reload the extension, refresh YouTube and select local AI to start the new version. In the YouTube tab's DevTools Console, enable **Verbose** and filter for `[VietDub local]`. The logs show cache hits, caption loading, translation round trips, model loading, prompt processing, generation and TTS in milliseconds. The first translation and first audio times include elapsed time since enabling or seeking, including pauses. Buffer coverage is in video seconds. The logs omit dialogue and audio.

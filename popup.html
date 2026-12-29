@@ -64,6 +64,10 @@
           <label>Mô hình dịch trên máy
             <select id="localModel" disabled></select>
           </label>
+          <label id="localSyncRow" class="row">
+            <span>Smart sync<small>Pause to buffer 6 seconds of translated captions.</small></span>
+            <input id="localSmartSync" type="checkbox" role="switch">
+          </label>
           <details id="downloads">
             <summary>Quản lý mô hình <span id="modelCount"></span></summary>
             <div class="stack">
@@ -71,10 +75,6 @@
               <div id="modelList" role="group" aria-labelledby="downloadTitle"></div>
               <button id="downloadModels" disabled>Tải mô hình đã chọn</button>
               <small class="notice" id="downloadStatus" role="status"></small>
-              <small>VinAI chạy riêng ngoài VietDub.
-                <a href="https://huggingface.co/vinai/vinai-translate-en2vi-v2/tree/main" target="_blank" rel="noopener noreferrer">Tải tệp ↗</a>
-                <a href="https://github.com/VinAIResearch/VinAI_Translate" target="_blank" rel="noopener noreferrer">Hướng dẫn ↗</a>
-              </small>
             </div>
           </details>
         </div>
@@ -228,6 +228,8 @@
   <script src="gemini-key.js"></script>
   <script src="gemini-tts.js"></script>
   <script src="gemini-voice-picker.js"></script>
+  <script src="local-errors.js"></script>
+  <script src="popup-local.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
